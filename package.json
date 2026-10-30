@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "app:dev": "electron .",
     "app:build": "npm run build && electron-builder --mac",
-    "app:mas": "npm run build && electron-builder --mac mas",
+    "app:mas": "npm run build && electron-builder --mac mas --universal",
     "test:publish": "node --import tsx --test tests/publish.test.mjs",
     "test:frame": "node --import tsx --test tests/weeding-frame.test.mjs",
     "test:cutter": "node --import tsx --test tests/cutter-send.test.mjs"
@@ -79,7 +79,7 @@
       "entitlementsInherit": "build/entitlements.mas.inherit.plist",
       "hardenedRuntime": false,
       "provisioningProfile": "build/StoneCut_MAS.provisionprofile",
-      "identity": "Apple Distribution: kevin johnson (AUJY92SA4D)"
+      "identity": "kevin johnson (AUJY92SA4D)"
     },
     "buildVersion": "3"
   }
