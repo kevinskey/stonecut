@@ -33,7 +33,19 @@ const w = window as unknown as {
   showOpenFilePicker?: (opts?: object) => Promise<FSFileHandle[]>
 }
 
-export const fsSupported = typeof w.showSaveFilePicker === 'function'
+/**
+ * Not usable in the desktop shell.
+ *
+ * Electron exposes showSaveFilePicker but the promise often never settles —
+ * no dialog, no rejection — so ⌘S hung forever with nothing on screen. That
+ * is what the Mac App Store build does every time (it is the only build
+ * that runs from disk); measured 2026-11-20 with build/probe-save-picker.cjs,
+ * which reproduced it over file://, http and https inside Electron while a
+ * real Chrome tab is fine. The download path IS reliable there — it opens
+ * the native save panel — so take it instead of risking a hang.
+ */
+const inDesktopShell = /Electron\//.test(navigator.userAgent) || window.location.protocol === 'file:'
+export const fsSupported = typeof w.showSaveFilePicker === 'function' && !inDesktopShell
 
 /** OS save dialog. null = user cancelled. */
 export async function pickSaveHandle(suggestedName: string): Promise<FSFileHandle | null> {

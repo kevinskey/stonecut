@@ -4723,12 +4723,19 @@ export default function App() {
   const saveDesignAs = useCallback(async () => {
     const suggested = fileName ?? `design${DESIGN_EXT}`
     if (!fsSupported) {
+      // Desktop app / browsers without the file picker: hand the file to the
+      // download machinery, which does show a save panel in the app.
+      setStatus('Saving…')
       download(suggested, designJson(), 'application/json')
+      setStatus(`Saved ${suggested}`)
       return
     }
     try {
+      // Named before the await: if the picker ever fails to appear, the bar
+      // says what the app is waiting on instead of looking frozen.
+      setStatus('Choose where to save…')
       const h = await pickSaveHandle(suggested)
-      if (!h) return // cancelled
+      if (!h) { setStatus('Save cancelled'); return }
       await writeHandle(h, designJson())
       adoptHandle(h, h.name)
       setStatus(`Saved ${h.name}`)
