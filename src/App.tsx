@@ -2110,6 +2110,49 @@ export default function App() {
     }
     return isFinite(minX) ? { minX, minY, maxX, maxY } : null
   }, [sizes])
+  // ---------- picking whole objects ----------
+  // A letter is 40 loose dots on screen; clicking one of them and getting one
+  // dot is not how any design app behaves. These two helpers make a click
+  // select the OBJECT (the element the stone belongs to), and make the whole
+  // interior of an object clickable — the middle of an O is empty space, but
+  // it is plainly "on" the letter as far as the operator is concerned.
+  const stonesOfEl = useCallback((el: number) => {
+    const n = new Set<number>()
+    stonesRef.current.forEach((st, i) => { if (st.el === el) n.add(i) })
+    return n
+  }, [])
+  // The element the click is "on": p must be inside the element's footprint
+  // AND within NEAR mm of one of its stones. The bounding box alone is no
+  // good — one text element's box spans the whole board, which would eat
+  // every marquee drag; the distance test keeps the pick to the ink.
+  const NEAR_MM = 6
+  const pickElementArea = useCallback(
+    (p: Pt): number | null => {
+      const boxes = new Map<number, Box>()
+      const near = new Map<number, number>()
+      for (const st of stonesRef.current) {
+        if (st.el == null || !layerOpen(st)) continue
+        const r = holeOf(st) / 2
+        const b = boxes.get(st.el)
+        if (!b) boxes.set(st.el, { minX: st.x - r, minY: st.y - r, maxX: st.x + r, maxY: st.y + r })
+        else {
+          b.minX = Math.min(b.minX, st.x - r); b.minY = Math.min(b.minY, st.y - r)
+          b.maxX = Math.max(b.maxX, st.x + r); b.maxY = Math.max(b.maxY, st.y + r)
+        }
+        const d = Math.hypot(st.x - p.x, st.y - p.y) - r
+        if (d < (near.get(st.el) ?? Infinity)) near.set(st.el, d)
+      }
+      let best: number | null = null
+      let bestD = NEAR_MM
+      for (const [el, b] of boxes) {
+        if (p.x < b.minX || p.x > b.maxX || p.y < b.minY || p.y > b.maxY) continue
+        const d = near.get(el) ?? Infinity
+        if (d < bestD) { bestD = d; best = el }
+      }
+      return best
+    },
+    [holeOf, layerOpen],
+  )
   // Changing a layer's stone size re-stones every design on it from its
   // recipe (same footprint, new count) and swaps the hole size on anything
   // without a recipe (hand-placed, pen and scatter stones). One undo step.
@@ -2806,20 +2849,62 @@ export default function App() {
             return
           }
         }
+        // Not on a stone or a cut line, but inside an object's footprint —
+        // the hollow of an O, the gap between the rows of a fill. Treat it as
+        // a click on that object: marquee-dragging from empty board still
+        // works, it just has to start on actually empty board.
+        if (!e.altKey) {
+          const areaEl = pickElementArea(p)
+          if (areaEl != null) {
+            const picked = stonesOfEl(areaEl)
+            setSelVecs(new Set())
+            setSelection((prev) => {
+              if (e.shiftKey) {
+                const next = new Set(prev)
+                const already = [...picked].every((i) => next.has(i))
+                for (const i of picked) if (already) next.delete(i); else next.add(i)
+                return next
+              }
+              return picked
+            })
+            const anchor = [...picked][0]
+            if (anchor != null) {
+              const L = layerOf(stonesRef.current[anchor])
+              if (L !== activeLayerId) setActiveLayerId(L)
+            }
+            drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones }
+            if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
+            return
+          }
+        }
         if (!e.shiftKey) { setSelVecs(new Set()); setSelection(new Set()) }
         marqueeRef.current = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, additive: e.shiftKey }
         return
       }
       setSelVecs(new Set())
+      // Click selects the whole object the stone belongs to; Alt-click drills
+      // in to the single stone (for hand repairs). Loose stones have no
+      // element, so they always pick alone.
+      const hitEl = e.altKey ? null : stones[hit].el
+      const picked = hitEl != null ? stonesOfEl(hitEl) : new Set([hit])
       setSelection((prev) => {
-        const next = e.shiftKey ? new Set(prev) : prev.has(hit) ? new Set(prev) : new Set<number>()
-        next.add(hit)
-        return next
+        if (e.shiftKey) {
+          const next = new Set(prev)
+          const already = [...picked].every((i) => next.has(i))
+          for (const i of picked) if (already) next.delete(i); else next.add(i)
+          return next
+        }
+        if (prev.has(hit)) return new Set(prev) // keep a multi-selection to drag it
+        return picked
       })
+      if (hitEl != null) {
+        const L = layerOf(stones[hit])
+        if (L !== activeLayerId) setActiveLayerId(L)
+      }
       drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones }
       if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
     },
-    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY],
+    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY],
   )
   const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[] } | null>(null)
 
@@ -2988,7 +3073,7 @@ export default function App() {
           const p = toMm(e)
           const rotH = hitRotateHandle(p)
           const h = rotH ? null : hitHandle(p) ?? hitVecHandle(p)
-          const over = !rotH && !h && pickStone(p, Math.max(0.5, HIT_SLOP_PX / zoom)) >= 0
+          const over = !rotH && !h && (pickStone(p, Math.max(0.5, HIT_SLOP_PX / zoom)) >= 0 || pickElementArea(p) != null)
           svgRef.current.style.cursor = rotH ? 'grab' : h ? handleCursor(h) : over ? 'grab' : ''
         }
         return
@@ -3015,7 +3100,7 @@ export default function App() {
       const { dx: sdx, dy: sdy } = applySnap(dx, dy, e.altKey)
       setStones(orig.map((s, i) => (selection.has(i) ? { ...s, x: s.x + sdx, y: s.y + sdy } : s)))
     },
-    [toMm, tool, selection, selVecs, pushUndo, pickStone, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, applySnap],
+    [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, applySnap],
   )
   const moveEvtRef = useRef<{ clientX: number; clientY: number; altKey: boolean; shiftKey: boolean } | null>(null)
   const moveRafRef = useRef<number | null>(null)
@@ -4553,7 +4638,11 @@ export default function App() {
     const slop = Math.max(0.5, HIT_SLOP_PX / zoom)
     const hit = pickStone(p, slop)
     if (hit !== -1) {
-      if (!selection.has(hit)) { setSelVecs(new Set()); setSelection(new Set([hit])) }
+      if (!selection.has(hit)) {
+        setSelVecs(new Set())
+        const el = stones[hit].el
+        setSelection(el != null ? stonesOfEl(el) : new Set([hit]))
+      }
       setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'stones' })
       return
     }
@@ -4569,7 +4658,7 @@ export default function App() {
       return
     }
     setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'empty' })
-  }, [toMm, zoom, pickStone, selection, vectors, selVecs])
+  }, [toMm, zoom, pickStone, selection, stones, stonesOfEl, vectors, selVecs])
   useEffect(() => {
     if (!ctxMenu) return
     const close = () => setCtxMenu(null)
