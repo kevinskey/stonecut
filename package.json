@@ -1,7 +1,7 @@
 {
   "name": "stonecut",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -81,6 +81,6 @@
       "provisioningProfile": "build/StoneCut_MAS.provisionprofile",
       "identity": "kevin johnson (AUJY92SA4D)"
     },
-    "buildVersion": "3"
+    "buildVersion": "5"
   }
 }

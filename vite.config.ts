@@ -8,7 +8,6 @@ export default defineConfig({
   // instead of the app bundle and the window comes up empty.
   base: './',
   plugins: [react()],
-  base: './',
   build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name(id: string) {
     if (id.includes('fflate')) return 'zip-engine'
     if (id.includes('opentype.js')) return 'font-engine'
