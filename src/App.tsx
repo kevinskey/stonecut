@@ -7040,6 +7040,7 @@ export default function App() {
 
       <main
         className={`canvas-wrap${dragOver ? ' dragover' : ''}`}
+        data-tool={tool}
         ref={wrapRef}
         onDragOver={(e) => { e.preventDefault(); if (!dragOver) setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}

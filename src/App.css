@@ -317,9 +317,14 @@ button.urgent {
 .canvas-wrap svg {
   display: block;
   background: #171b24;
+  /* crosshair is the PLACING cursor — it means "this point is where the next
+     thing lands". Select and Nodes pick and drag what is already there, so
+     they get the arrow; a crosshair there read as "about to draw". */
   cursor: crosshair;
   user-select: none;
 }
+.canvas-wrap[data-tool="select"] svg,
+.canvas-wrap[data-tool="node"] svg { cursor: default; }
 
 .bars { position: sticky; top: 0; left: 0; z-index: 2; }
 .toolbar {
