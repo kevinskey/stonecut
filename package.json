@@ -89,6 +89,6 @@
       "provisioningProfile": "build/StoneCut_MAS.provisionprofile",
       "identity": "kevin johnson (AUJY92SA4D)"
     },
-    "buildVersion": "7"
+    "buildVersion": "8"
   }
 }
