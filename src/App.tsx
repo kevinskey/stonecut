@@ -5559,6 +5559,12 @@ export default function App() {
       { label: 'Stone selected shape — outline + fill', disabled: !selVecs.size, onClick: () => stoneSelectedVectors('both') },
       { label: 'Stone selected shape — fill only', disabled: !selVecs.size, onClick: () => stoneSelectedVectors('fill') },
       'sep',
+      ...layers.filter((l) => l.id !== activeLayerId).map((l) => ({
+        label: `Move selection to ${l.name}`,
+        disabled: !selection.size && !selVecs.size,
+        onClick: () => moveSelectionToLayer(l.id),
+      })),
+      'sep',
       { label: 'Rotate 90° CW', disabled: !selection.size && !selVecs.size, onClick: () => rotateSelection(90) },
       { label: 'Rotate 90° CCW', disabled: !selection.size && !selVecs.size, onClick: () => rotateSelection(-90) },
       { label: 'Flip horizontal', disabled: !selection.size && !selVecs.size, onClick: () => flipSelection('h') },
@@ -7694,6 +7700,13 @@ export default function App() {
                   { label: 'Stone as a shape — fill only', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('fill')) },
                   'sep',
                   { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: () => run(ungroup) },
+                  ...(layers.length > 1 ? [
+                    'sep' as const,
+                    ...layers.filter((l) => l.id !== activeLayerId).map((l) => ({
+                      label: `Move to ${l.name} · ${l.size}${l.fillSize !== l.size ? ` / fill ${l.fillSize}` : ''}`,
+                      onClick: () => run(() => moveSelectionToLayer(l.id)),
+                    })),
+                  ] : []),
                   { label: 'Simplify path', disabled: !selVecs.size, onClick: () => run(() => simplifySelectedVectors(0.25)) },
                   { label: 'Rotate 90° CW', onClick: () => run(() => rotateSelection(90)) },
                   { label: 'Rotate 90° CCW', onClick: () => run(() => rotateSelection(-90)) },
@@ -7720,6 +7733,13 @@ export default function App() {
                     { label: `Set selected to ${curSize}`, onClick: () => run(() => mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: curSize } : st)))) },
                     { label: 'Re-space — current size and spacing', onClick: () => run(respaceSelected) },
                     { label: 'Delete selected stones', onClick: () => run(() => { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) }) },
+                    ...(layers.length > 1 ? [
+                      'sep' as const,
+                      ...layers.filter((l) => l.id !== activeLayerId).map((l) => ({
+                        label: `Move to ${l.name} · ${l.size}${l.fillSize !== l.size ? ` / fill ${l.fillSize}` : ''}`,
+                        onClick: () => run(() => moveSelectionToLayer(l.id)),
+                      })),
+                    ] : []),
                   ]
                 : [
                     // a board full of PREVIEWS has zero committed objects —
