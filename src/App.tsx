@@ -1037,9 +1037,12 @@ export default function App() {
   useEffect(() => {
     if (!imageFile) return
     setPreviewOffX(refBox.x); setPreviewBaseY(refBox.y)
-    // only on a new file — following refBox would fight a dragged preview
+    // refAspect too, not just the file: the aspect arrives asynchronously
+    // when the probe image loads, so parking on imageFile alone used the
+    // PREVIOUS artwork's shape — a tall clef traced after a square logo
+    // landed well below the reference it was traced from.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageFile])
+  }, [imageFile, refAspect])
   const previewDragRef = useRef<{ x: number; y: number } | null>(null)
   // Previews aren't selectable objects, so Delete had nothing to grab —
   // this is what "delete" means when only previews are on the board.
