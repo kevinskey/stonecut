@@ -614,19 +614,19 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
    flow of the layer card (position: relative on the square's wrapper) so the
    card does not grow when they open. focus-within keeps it reachable from the
    keyboard and from a tap, where there is no hover. */
-.swatchpop { position: relative; display: inline-flex; }
+.swatchpop { display: inline-flex; }
+/* Both popovers hang off the CONTROLS ROW, not off their own square, so
+   Stones and Fill drop from the same left edge and span the same width.
+   Anchoring each to its square put the Fill one half a panel to the right,
+   where the panel's overflow (overflow-y forces horizontal clipping too)
+   sliced it off. */
 .swatchmenu {
   display: none;
   position: absolute;
   z-index: 30;
-  top: calc(100% + 4px);
+  top: calc(100% + 2px);
   left: 0;
-  /* The panel sets overflow-y, which per spec forces horizontal clipping too,
-     so a popover wider than the panel's content box gets cut off rather than
-     overhanging it. 158px holds six swatches a row and fits under either
-     square; the Fill one flips to right-aligned below so it cannot run past
-     the panel edge either. */
-  width: 158px;
+  right: 0;
   padding: 8px 10px 10px;
   background: #1c2130;
   border: 1px solid #38415a;
@@ -637,12 +637,12 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
   cursor: default;
 }
 .swatchmenu b { color: #e8edf7; }
-/* the 4px gap above would drop the hover; a transparent bridge keeps it */
-.swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+/* the gap between the square and the menu would drop the hover on the way
+   down; a transparent bridge spans it */
+.swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
 .swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
-/* Fill is the right-hand control: anchor its popover to the right edge. */
-.layer-ctl label + label .swatchmenu { left: auto; right: 0; }
-.layer-ctl { display: flex; gap: 8px; margin-top: 4px; }
+
+.layer-ctl { display: flex; gap: 8px; margin-top: 4px; position: relative; }
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
 .layer-ctl .pick input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid #313949; border-radius: 6px; background: #10131a; flex: none; }
