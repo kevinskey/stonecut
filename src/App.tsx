@@ -299,7 +299,11 @@ function Swatches({ value, onPick }: { value: string; onPick: (c: string) => voi
           title={s.n}
           onClick={() => onPick(s.c)}
           style={{
-            width: 18, height: 18, padding: 0, flex: 'none', borderRadius: '50%', background: s.c,
+            // WebKit gives an empty <button> an intrinsic line box, and on
+            // iOS that wins over `height` — the swatches came out as tall
+            // ellipses on the iPad. Zero the line and pin the aspect ratio.
+            width: 18, height: 18, minHeight: 0, aspectRatio: '1', lineHeight: 0, fontSize: 0,
+            padding: 0, flex: 'none', borderRadius: '50%', background: s.c,
             border: value.toLowerCase() === s.c ? '2px solid #fff' : '1px solid #444c5e', cursor: 'pointer',
           }}
         />

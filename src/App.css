@@ -118,6 +118,13 @@ input[type="text"], input[type="number"], select, input:not([type]) {
 input[type="range"] { width: 100%; margin-top: 4px; }
 
 button {
+  /* iOS/WKWebView sizes a native button from its content and ignores an
+     explicit height — the round colour swatches came out as tall ellipses on
+     the iPad. Every button here is fully styled already, so opt out of the
+     native box everywhere. */
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
   width: 100%;
   margin-top: 4px;
   padding: 8px 10px;

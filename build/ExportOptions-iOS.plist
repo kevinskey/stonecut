@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key>
+  <string>app-store-connect</string>
+  <key>teamID</key>
+  <string>AUJY92SA4D</string>
+  <key>uploadSymbols</key>
+  <true/>
+  <!-- MANUAL, not automatic: cloud signing with this API key fails with
+       "Cloud signing permission error". The App Store profile already exists
+       in the portal ("StoneCut MAS", IOS_APP_STORE, com.tshirtbrothers.stonecut),
+       so name it and sign with the distribution cert directly. -->
+  <key>signingStyle</key>
+  <string>manual</string>
+  <key>signingCertificate</key>
+  <string>Apple Distribution</string>
+  <key>provisioningProfiles</key>
+  <dict>
+    <key>com.tshirtbrothers.stonecut</key>
+    <string>StoneCut MAS</string>
+  </dict>
+</dict>
+</plist>
