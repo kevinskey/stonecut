@@ -9,10 +9,19 @@ export interface TextMeta { text: string; fontName: string; fontId: string; weig
 export interface ShapeMeta { kind: string; w: number; h: number }
 export interface Recipe { contours: Pt[][]; mode: 'outline' | 'fill' | 'both'; wholeWord: boolean; sx: number; sy: number; textMeta?: TextMeta; shapeMeta?: ShapeMeta }
 export type Elements = Record<number, Recipe>
+/**
+ * How a beaded element was made: the path its stones were threaded along, in
+ * board mm, plus whether each contour was a loop. Kept OUT of `Recipe` on
+ * purpose — `elements` drives resize-regeneration, and a bead is not a
+ * closed-shape recipe, so giving it one would make resizing re-stone it as
+ * an outline. parseProject preserves unknown top-level keys, so this needs
+ * no validator change.
+ */
+export interface BeadRecipe { contours: Pt[][]; closed: boolean[] }
 export interface VecItem { id: number; name: string; base: Pt[][]; baseW: number; baseH: number; x: number; y: number; s: number; lay?: number; bez?: BezPath[] }
 export interface CutterProfile { format: 'gpgl' | 'hpgl'; gpStep: number; originCorner: 'bl' | 'br'; sendConditions: boolean; swapAxes: boolean; wCircles: boolean; overcut: number; preset: MaterialPreset; linePreset: MaterialPreset }
 export interface ProjectContext { boardWIn: number; boardHIn: number; placement: 'design' | 'artboard'; margin: number; gap: number; outlineColor: string; fillColor: string; boardColor: string | null; garmentColor: string; frameOn?: boolean; frameMm?: number; activeLayer?: number; cutter: CutterProfile }
-export interface Project { v: 1 | 2; stones: Stone[]; sizes: Record<string, StoneSpec>; elements: Elements; vectors: VecItem[]; layers?: Layer[]; context?: ProjectContext; lastText?: { el: number; fontName: string; text: string; height: number; spacing: number; bend: number } }
+export interface Project { v: 1 | 2; stones: Stone[]; sizes: Record<string, StoneSpec>; elements: Elements; vectors: VecItem[]; layers?: Layer[]; context?: ProjectContext; lastText?: { el: number; fontName: string; text: string; height: number; spacing: number; bend: number }; beads?: Record<number, BeadRecipe> }
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 1e7
 const positive = (x: unknown): x is number => finite(x) && x > 0

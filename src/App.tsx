@@ -37,7 +37,7 @@ import { withWeedingFrame, weedingFrameFits } from './weeding-frame'
 import { makeCutConfirmation, serializeCutJob } from './cut-confirmation'
 import type { CutConfirmation } from './cut-confirmation'
 import { parseProject, readProjectFileText } from './project'
-import type { Elements, VecItem, Project, ProjectContext, CutterProfile, Recipe, TextMeta } from './project'
+import type { BeadRecipe, Elements, VecItem, Project, ProjectContext, CutterProfile, Recipe, TextMeta } from './project'
 import { preflight, validateConditions } from './preflight'
 import { safeStorage } from './storage'
 import { coarsePointer, hasWebUSB } from './platform'
@@ -353,6 +353,9 @@ export default function App() {
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [sizes, setSizes] = useState<Record<string, StoneSpec>>(() => savedDesign.current?.sizes ?? { ...DEFAULT_SIZES })
   const [elements, setElements] = useState<Elements>(() => savedDesign.current?.elements ?? {})
+  // The path each beaded element was threaded along, so its stones can be
+  // re-spaced at a new size or gap without re-selecting the cut line.
+  const [beads, setBeads] = useState<Record<number, BeadRecipe>>(() => savedDesign.current?.beads ?? {})
   const elementsRef = useRef<Elements>(elements)
   elementsRef.current = elements
   const [vectors, setVectors] = useState<VecItem[]>(() => savedDesign.current?.vectors ?? [])
@@ -2723,7 +2726,13 @@ export default function App() {
     const stepRun = (from: number, to: number, withEnd: boolean) => {
       const seg: { a: Pt; b: Pt; len: number }[] = []
       let total = 0
-      for (let i = from; i !== to; i = (i + 1) % n) {
+      // `first` makes this a do-while: the smooth-loop case below calls
+      // stepRun(0, 0) meaning "the WHOLE loop", and `i !== to` was false on
+      // entry, so it collected no segments and returned immediately — a
+      // cornerless shape (any smooth oval, every toe of a traced paw) got
+      // exactly one stone. Runs between corners pass from !== to and are
+      // unaffected.
+      for (let i = from, first = true; first || i !== to; i = (i + 1) % n, first = false) {
         const a = path[i], b = path[(i + 1) % n]
         const len = Math.hypot(b.x - a.x, b.y - a.y)
         seg.push({ a, b, len }); total += len
@@ -2751,7 +2760,11 @@ export default function App() {
         const last = c === corners.length - 1
         if (last && !closed) break
         const to = last ? corners[0] : corners[c + 1]
-        if (i !== to) stepRun(i, to, false)
+        // A closed loop with exactly ONE corner wraps to itself here, so the
+        // old `i !== to` guard skipped its only run and the shape got a
+        // single stone on that corner. from === to now means "all the way
+        // round" (see stepRun), which is exactly right for one corner.
+        if (i !== to || (closed && corners.length === 1)) stepRun(i, to, false)
       }
     }
     if (closed && out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < minD) out.pop()
@@ -2884,6 +2897,56 @@ export default function App() {
   // the other modes treat the closed lines as a shape and run the same
   // outline / fill engine that text and the Shapes panel use, so the result
   // is a real element that resizes and re-stones like any other design.
+  // Re-thread beaded stones at the CURRENT stone size and Spacing. Spacing is
+  // baked in when stones are placed, so changing the chips afterwards used to
+  // mean undo-and-bead-again; this re-runs the same placement over the stored
+  // path instead. Only beaded elements can do this — text and image designs
+  // regenerate through their own recipe.
+  const respaceSelected = useCallback((quiet = false) => {
+    const els = new Set<number>()
+    for (const i of selection) { const st = stonesRef.current[i]; if (st?.el != null) els.add(st.el) }
+    const targets = [...els].filter((e) => beads[e])
+    if (!targets.length) {
+      // `quiet` is the Spacing-field path: nothing selected is the normal
+      // case there, and a scolding status line on every keystroke is noise
+      if (!quiet) setStatus(els.size
+        ? 'Those stones were not beaded along a line — re-spacing works on stones placed with “Bead stones along the line”'
+        : 'Select the stones you want re-spaced first')
+      return
+    }
+    pushUndo(stonesRef.current)
+    const hit = new Set(targets)
+    const kept = stonesRef.current.filter((st) => st.el == null || !hit.has(st.el))
+    const fresh: Stone[] = []
+    for (const e of targets) {
+      const rec = beads[e]
+      const lay = layerOf(stonesRef.current.find((st) => st.el === e) ?? { lay: activeLayerId })
+      rec.contours.forEach((c, k) => {
+        for (const q of stonesAlongPath(c, rec.closed[k] ?? false))
+          fresh.push({ x: q.x, y: q.y, size: curSize, layer: 'outline', el: e, lay })
+      })
+    }
+    const was = stonesRef.current.length - kept.length
+    const next = [...kept, ...fresh]
+    stonesRef.current = next
+    setStones(next)
+    setSelection(new Set(fresh.map((_, i) => kept.length + i)))
+    setStatus(`Re-spaced ${targets.length} beaded line${targets.length === 1 ? '' : 's'}: ${was} stones → ${fresh.length} at ${curSize}`)
+  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo])
+
+  // Spacing applies to the SELECTION when there is one. Changing the mm field
+  // or a Dense/Standard/Open chip used to affect only the next placement,
+  // which meant tuning a finished design was undo-and-bead-again. Debounced,
+  // so dragging a chip run or typing "1.25" is one re-space, not four.
+  const respaceRef = useRef(respaceSelected)
+  useEffect(() => { respaceRef.current = respaceSelected })
+  const spacingSettled = useRef(false)
+  useEffect(() => {
+    if (!spacingSettled.current) { spacingSettled.current = true; return } // mount
+    const t = window.setTimeout(() => respaceRef.current(true), 350)
+    return () => window.clearTimeout(t)
+  }, [gap])
+
   const stoneSelectedVectors = useCallback((mode: 'bead' | StoneMode) => {
     const picked = vectors.filter((v) => selVecs.has(v.id))
     if (!picked.length) { setStatus('Select a line or shape on the board first (click it, or pick it in Vector cut)'); return }
@@ -2892,9 +2955,12 @@ export default function App() {
       pushUndo(stonesRef.current)
       const fresh: Stone[] = []
       const el = nextEl()
+      const recContours: Pt[][] = []
+      const recClosed: boolean[] = []
       for (const v of picked) for (const path of vecPaths(v)) {
         const closed = isClosed(path)
         const pts = closed ? path.slice(0, -1) : path
+        recContours.push(pts.map((q) => ({ x: q.x, y: q.y }))); recClosed.push(closed)
         for (const q of stonesAlongPath(pts, closed)) fresh.push({ x: q.x, y: q.y, size: curSize, layer: 'outline', el, lay: activeLayerId })
       }
       if (!fresh.length) { setStatus('Nothing to bead — the selected lines are too short for a stone'); return }
@@ -2902,6 +2968,8 @@ export default function App() {
       const next = [...stonesRef.current, ...fresh]
       stonesRef.current = next
       setStones(next)
+      // remember the path so Edit → Re-space can re-thread these stones
+      setBeads((prev) => ({ ...prev, [el]: { contours: recContours, closed: recClosed } }))
       setSelection(new Set(fresh.map((_, i) => first + i)))
       setSelVecs(new Set())
       setStatus(`${fresh.length} stones beaded along ${picked.length} line${picked.length === 1 ? '' : 's'} at ${curSize} — the cut line stays; Remove it in Vector cut if the template should be holes only`)
@@ -4875,6 +4943,53 @@ export default function App() {
   // with its parent; disjoint outer contours whose x-ranges overlap (the dot
   // of an i above its stem) stay together. Very tight kerning can land two
   // letters in one piece — run Ungroup again after nudging them apart.
+  // Thin a traced path down to the points that carry its shape. An image
+  // trace lands an anchor every few tenths of a millimetre: fine to cut,
+  // unusable in the node editor. RDP keeps corners exactly (a corner is by
+  // definition the furthest point from its chord) and collapses the smooth
+  // runs between them; the survivors are re-smoothed so what is left reads as
+  // a curve rather than a polygon. The CUT path stays dense — it is
+  // re-flattened from the new curve — so only the editing handles thin out.
+  const simplifySelectedVectors = useCallback((tolMm: number) => {
+    const ops = vectors.filter((v) => selVecs.has(v.id))
+    if (!ops.length) { setStatus('Select a cut-line object first'); return }
+    let before = 0, after = 0
+    const next = new Map<number, VecItem>()
+    for (const v of ops) {
+      const curves = vecPaths(v).map((pl) => {
+        const n = pl.length
+        const closed = n > 2 && Math.hypot(pl[0].x - pl[n - 1].x, pl[0].y - pl[n - 1].y) < 1e-6
+        const open = closed ? pl.slice(0, -1) : pl
+        before += open.length
+        const thin = simplifyPath(open, tolMm)
+        // RDP can take a loop below three points; that is no longer a shape
+        const kept = thin.length >= 3 ? thin : open
+        after += kept.length
+        return smoothThroughPts(kept, closed)
+      })
+      const flat = curves.map(flattenPath)
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (const c of flat) for (const q of c) {
+        minX = Math.min(minX, q.x); minY = Math.min(minY, q.y)
+        maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y)
+      }
+      if (!isFinite(minX)) continue
+      next.set(v.id, {
+        ...v,
+        base: flat.map((c) => c.map((q) => ({ x: q.x - minX, y: q.y - minY }))),
+        bez: transformBez(curves, (q) => ({ x: q.x - minX, y: q.y - minY })),
+        baseW: maxX - minX,
+        baseH: maxY - minY,
+        x: minX,
+        y: minY,
+        s: 1,
+      })
+    }
+    if (!next.size) { setStatus('Nothing to simplify'); return }
+    mutateVectors((prev) => prev.map((n) => next.get(n.id) ?? n))
+    setStatus(`Simplified ${next.size} object${next.size === 1 ? '' : 's'}: ${before} points → ${after} anchors · N to edit them, ⌘Z to undo`)
+  }, [vectors, selVecs, mutateVectors])
+
   const ungroup = useCallback(() => {
     const ops = vectors.filter((v) => selVecs.has(v.id))
     if (!ops.length) { setStatus('Select a cut-line object first'); return }
@@ -4926,6 +5041,33 @@ export default function App() {
     const el = selectedEl
     if (el == null) { setStatus('Double-click a stone design first, then ungroup it'); return }
     const r = elementsRef.current[el]
+    // Beaded stones carry no Recipe — their path lives in `beads` — so they
+    // used to land on "no stored outline to split". Split them by which
+    // contour each stone was threaded along; every piece keeps its own bead
+    // recipe, so Re-space still works on the parts afterwards.
+    const bead = beads[el]
+    if (!r && bead) {
+      if (bead.contours.length < 2) { setStatus('Nothing to ungroup — these stones follow a single line'); return }
+      const ids = bead.contours.map(() => nextEl())
+      pushUndo(stonesRef.current)
+      const next = stonesRef.current.map((st) => {
+        if (st.el !== el) return st
+        let best = 0, bestD = Infinity
+        bead.contours.forEach((c, k) => { const d = distToPaths([c], st); if (d < bestD) { bestD = d; best = k } })
+        return { ...st, el: ids[best] }
+      })
+      stonesRef.current = next
+      setStones(next)
+      setBeads((prev) => {
+        const out = { ...prev }
+        delete out[el]
+        ids.forEach((id, k) => { out[id] = { contours: [bead.contours[k]], closed: [bead.closed[k] ?? false] } })
+        return out
+      })
+      setSelection(new Set())
+      setStatus(`Ungrouped into ${ids.length} beaded pieces — double-click one to grab it on its own`)
+      return
+    }
     if (!r) { setStatus('This design has no stored outline to split'); return }
     let groups = splitContoursIntoLetters(r.contours)
     if (groups.length < 2) groups = splitContoursIntoShapes(r.contours)
@@ -4966,7 +5108,7 @@ export default function App() {
     })
     setSelection(new Set())
     setStatus(`Ungrouped into ${groups.length} letter elements — double-click a letter to select it`)
-  }, [selectedEl, stones, pushUndo, nextEl])
+  }, [selectedEl, stones, beads, pushUndo, nextEl])
 
   const alignCount = alignObjs.length
 
@@ -5049,8 +5191,8 @@ export default function App() {
     cutter: savedProfile ?? { format, gpStep, originCorner, sendConditions, swapAxes, wCircles, overcut, preset: { ...preset }, linePreset: { ...linePreset } },
   }), [boardWIn, boardHIn, placement, margin, gap, outlineColor, fillColor, boardColor, garmentColor, format, gpStep, originCorner, sendConditions, swapAxes, wCircles, overcut, preset, linePreset, savedProfile, frameOn, frameMm, activeLayerId])
   const designJson = useCallback(
-    () => JSON.stringify({ v: 2, stones, sizes, elements, vectors, layers, context: projectContext, lastText: lastTextRef.current ? { ...lastTextRef.current, font: undefined } : undefined }),
-    [stones, sizes, elements, vectors, layers, projectContext],
+    () => JSON.stringify({ v: 2, stones, sizes, elements, vectors, layers, beads, context: projectContext, lastText: lastTextRef.current ? { ...lastTextRef.current, font: undefined } : undefined }),
+    [stones, sizes, elements, vectors, layers, beads, projectContext],
   )
   useEffect(() => {
     setRecoveryStatus('Saving recovery…')
@@ -5163,6 +5305,7 @@ export default function App() {
     setStones(loaded)
     setSizes(dd.sizes)
     setElements(dd.elements && typeof dd.elements === 'object' ? dd.elements : {})
+    setBeads(dd.beads && typeof dd.beads === 'object' ? dd.beads : {})
     const vecs: VecItem[] = Array.isArray(dd.vectors) ? dd.vectors : []
     setVectors(vecs)
     const lays = resolveLayers(dd.layers, loaded, vecs, dd.sizes, dd.context ?? {})
@@ -5272,6 +5415,7 @@ export default function App() {
   const clearAll = useCallback(() => {
     if (stones.length) mutate(() => [])
     if (vectors.length) setVectors([])
+    setBeads({})
     setSelVecs(new Set())
     setSelection(new Set())
     setText('')
@@ -5377,6 +5521,7 @@ export default function App() {
       { label: 'Delete selected', shortcut: '⌫', disabled: !hasSel, onClick: () => { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) } },
       'sep',
       { label: `Set selected to ${curSize}`, disabled: !hasSel, onClick: () => mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: curSize } : st))) },
+      { label: 'Re-space selected — current size and spacing', disabled: !hasSel, onClick: respaceSelected },
       'sep',
       { label: 'Clear all', onClick: clearAll, disabled: !hasStones && !pending },
     ] },
@@ -5407,6 +5552,9 @@ export default function App() {
       { label: 'Distribute vertically', disabled: alignCount < 3, onClick: () => distributeSelected('y', 'centers') },
       'sep',
       { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: ungroup },
+      { label: 'Simplify path — light', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.1) },
+      { label: 'Simplify path — medium', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.25) },
+      { label: 'Simplify path — strong', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.6) },
       'sep',
       { label: 'Step & repeat…', disabled: !hasStones && !vectors.length, onClick: () => openSection('Production') },
       { label: 'Scatter spray around selection…', disabled: !selection.size && !selVecs.size, onClick: () => openSection('Scatter spray') },
@@ -5759,6 +5907,18 @@ export default function App() {
                       </span>
                     </label>
                   </div>
+                  {/* The swatches belong to THIS layer, so they open inside
+                      its own card. They used to sit below the whole list,
+                      which with several layers put "Layer 1 · stone color
+                      swatches" under Layer 3 and read as Layer 3's. */}
+                  {active && (
+                    <div className="sizeinfo layer-swatches" onClick={(e) => e.stopPropagation()}>
+                      <b>{l.name}</b> · stone color swatches
+                      <Swatches value={l.color} onPick={(c) => setLayerColor(l.id, 'color', c)} />
+                      <div style={{ marginTop: 6 }}>fill color swatches</div>
+                      <Swatches value={l.fillColor} onPick={(c) => setLayerColor(l.id, 'fillColor', c)} />
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -5766,12 +5926,6 @@ export default function App() {
           <div className="toolrow">
             <button onClick={addLayer}>+ New layer</button>
             <button disabled={layers.length < 2} title="Deletes the layer and everything on it (⌘Z undoes)" onClick={() => deleteLayer(activeLayerId)}>Delete “{activeLayer.name}”</button>
-          </div>
-          <div className="sizeinfo">
-            <b>{activeLayer.name}</b> · stone color swatches
-            <Swatches value={activeLayer.color} onPick={(c) => setLayerColor(activeLayerId, 'color', c)} />
-            <div style={{ marginTop: 6 }}>fill color swatches</div>
-            <Swatches value={activeLayer.fillColor} onPick={(c) => setLayerColor(activeLayerId, 'fillColor', c)} />
           </div>
         </Section>
 
@@ -7469,6 +7623,7 @@ export default function App() {
                   { label: 'Stone as a shape — outline + fill', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('both')) },
                   'sep',
                   { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: () => run(ungroup) },
+                  { label: 'Simplify path', disabled: !selVecs.size, onClick: () => run(() => simplifySelectedVectors(0.25)) },
                   { label: 'Rotate 90° CW', onClick: () => run(() => rotateSelection(90)) },
                   { label: 'Rotate 90° CCW', onClick: () => run(() => rotateSelection(-90)) },
                   { label: 'Flip horizontal', onClick: () => run(() => flipSelection('h')) },
@@ -7492,6 +7647,7 @@ export default function App() {
                     { label: 'Flip vertical', onClick: () => run(() => flipSelection('v')) },
                     'sep',
                     { label: `Set selected to ${curSize}`, onClick: () => run(() => mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: curSize } : st)))) },
+                    { label: 'Re-space — current size and spacing', onClick: () => run(respaceSelected) },
                     { label: 'Delete selected stones', onClick: () => run(() => { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) }) },
                   ]
                 : [
