@@ -2867,15 +2867,18 @@ export default function App() {
         : 'Select the stones you want re-spaced first')
       return
     }
-    // every old bbox BEFORE anything is removed, so each design can be pinned
-    // back to where it already sits
-    const anchor = new Map<number, { x: number; y: number }>()
+    // Where each design sits NOW, as a centre. Pinning the min corner instead
+    // moved the design: a re-stoned outline does not start at the same corner
+    // (a coarser pitch drops the stone that was furthest out), so the corner
+    // is not a fixed point. The centre is.
+    const anchor = new Map<number, { x: number; y: number; n: number }>()
     for (const st of stonesRef.current) {
       if (st.el == null) continue
       const a = anchor.get(st.el)
-      if (!a) anchor.set(st.el, { x: st.x, y: st.y })
-      else { a.x = Math.min(a.x, st.x); a.y = Math.min(a.y, st.y) }
+      if (!a) anchor.set(st.el, { x: st.x, y: st.y, n: 1 })
+      else { a.x += st.x; a.y += st.y; a.n++ }
     }
+    for (const a of anchor.values()) { a.x /= a.n; a.y /= a.n }
     pushUndo(stonesRef.current)
     const hit = new Set([...targets, ...recipes])
     const kept = stonesRef.current.filter((st) => st.el == null || !hit.has(st.el))
@@ -2895,9 +2898,9 @@ export default function App() {
       const made = contoursToStones(scaled, r.mode, r.wholeWord, L)
       const a = anchor.get(e)
       if (!made.length || !a) continue
-      let mX = Infinity, mY = Infinity
-      for (const p of made) { mX = Math.min(mX, p.x); mY = Math.min(mY, p.y) }
-      const dx = a.x - mX, dy = a.y - mY
+      let cx = 0, cy = 0
+      for (const p of made) { cx += p.x; cy += p.y }
+      const dx = a.x - cx / made.length, dy = a.y - cy / made.length
       for (const p of made)
         fresh.push({ x: p.x + dx, y: p.y + dy, size: p.size ?? L.size, color: p.color, layer: p.layer ?? 'outline', el: e, lay: L.id })
     }
