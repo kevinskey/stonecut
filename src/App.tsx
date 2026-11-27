@@ -1113,6 +1113,9 @@ export default function App() {
   const [shapeW, setShapeW] = useState(50)
   const [shapeH, setShapeH] = useState(50)
   const [shapeMode, setShapeMode] = useState<StoneMode>('outline')
+  // Text, image and shape each carry their own outline/fill mode. The Stones
+  // panel shows the one they agree on, and setting it sets all three.
+  const stoneMode: StoneMode | null = textMode === imgMode && imgMode === shapeMode ? textMode : null
   const [previewStones, setPreviewStones] = useState<{ x: number; y: number; size?: string; color?: string }[] | null>(null)
   const [previewLive, setPreviewLive] = useState(true)
   // A preview looks exactly like a finished design but isn't in `stones` yet,
@@ -2940,7 +2943,7 @@ export default function App() {
     return () => window.clearTimeout(t)
     // every STONES/FILL control that changes placement, not just spacing:
     // with stones selected the panel is their master control
-  }, [gap, fillGap, fillStyle, outlineDesign, outlineStyle, uniformRhythm])
+  }, [gap, fillGap, fillStyle, outlineDesign, outlineStyle, uniformRhythm, textMode, imgMode, shapeMode])
 
   const stoneSelectedVectors = useCallback((mode: 'bead' | StoneMode) => {
     const picked = vectors.filter((v) => selVecs.has(v.id))
@@ -6176,7 +6179,7 @@ export default function App() {
             </label>
           </div>
 
-          <div className="stonegroup">
+          <div className={`stonegroup${stoneMode === 'fill' ? ' off' : ''}`}>
             <div className="stonegroup-head">Outline</div>
             <div className="grid2">
               <label>Spacing (mm)
@@ -6221,7 +6224,21 @@ export default function App() {
             </div>
           </div>
 
-          <div className="stonegroup">
+          {/* Turning fill ON is a mode, not a spacing — and it used to live
+              three times over (Text, Image trace, Shapes) with no way to say
+              it here. One switch drives all three, so the Fill group below
+              is live or greyed accordingly. */}
+          <div className="chiprow" style={{ alignItems: 'center' }}>
+            <span className="dim" style={{ margin: '0 4px 0 0' }}>Stones</span>
+            {([['Outline only', 'outline'], ['Fill only', 'fill'], ['Outline + fill', 'both']] as const).map(([label, m]) => (
+              <button
+                key={m}
+                className={`chip ${stoneMode === m ? 'active' : ''}`}
+                onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
+              >{label}</button>
+            ))}
+          </div>
+          <div className={`stonegroup${stoneMode === 'outline' ? ' off' : ''}`}>
             <div className="stonegroup-head">
               Fill
               <span className="dim"> · {fillSize} · pitch {((sizes[fillSize]?.holeMm ?? 2.5) + fillGap).toFixed(1)} mm{fillGapSet == null ? ' · matching the outline' : ''}</span>

@@ -664,6 +664,10 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 }
 .stonegroup-head .dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .stonegroup .chiprow { margin-bottom: 6px; }
+/* a group whose half of the design is switched off: still readable, clearly
+   not in play — the switch above is what brings it back */
+.stonegroup.off { opacity: 0.45; }
+.stonegroup.off .stonegroup-head::after { content: ' — off'; color: #6c7690; }
 .stonegroup label:last-child { margin-bottom: 6px; }
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
