@@ -1518,12 +1518,20 @@ export default function App() {
       if (imgMode !== 'outline') {
         const fHole = sizes[fillSize]?.holeMm ?? 2.5
         const fGap = hardGapOf(gap)
-      // The lattice steps on the FILL stone's own pitch, not the outline's.
-          // Inheriting the outline rhythm spaces small fill stones as if they
-          // were the big outline ones, which reads as padding on both axes.
-          const fRhythm = fHole + fGap
+        // The lattice steps on the FILL stone's own pitch, not the outline's.
+        // Inheriting the outline rhythm spaces small fill stones as if they
+        // were the big outline ones, which reads as padding on both axes.
+        // The DESIGN spacing applies to the fill too: fGap is only the legal
+        // floor (capped at 1.2 mm), so stepping on fHole + fGap made Open and
+        // Scatter fill an image exactly like Standard — "Spacing has no
+        // effect". The text/shape path fixed this; the image path never got it.
+        const fRhythm = fHole + gap
         const fInset = fHole / 2 + 0.1
         const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
+        // ...and the outline stones have to be IN the index, or the lattice
+        // places fill right on top of them: a fresh trace of a paw reported
+        // 54 stones below the floor with nothing else on the board.
+        for (const p of outline) fIdx.add(p, hole / 2)
         const f = fillStones(raster.grid, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
         pts.push(...f.map((p) => ({ ...p, size: fillSize, color: fillColor, layer: 'fill' as const })))
       }
@@ -2843,16 +2851,33 @@ export default function App() {
     const els = new Set<number>()
     for (const i of selection) { const st = stonesRef.current[i]; if (st?.el != null) els.add(st.el) }
     const targets = [...els].filter((e) => beads[e])
-    if (!targets.length) {
+    // Designs with a stored recipe — text, image, shapes, a vector stoned as
+    // an outline — re-stone from their contours. Deliberately NOT through
+    // regenElement's `fit`, which solves for a scale that makes the new stone
+    // footprint match the old box: at a coarse pitch that solve ran away and
+    // scattered a design across the board. Here the artwork geometry is held
+    // fixed and only the stone placement changes, pinned by the old bounding
+    // box's top-left so the design does not wander.
+    const recipes = [...els].filter((e) => !beads[e] && elementsRef.current[e])
+    if (!targets.length && !recipes.length) {
       // `quiet` is the Spacing-field path: nothing selected is the normal
       // case there, and a scolding status line on every keystroke is noise
       if (!quiet) setStatus(els.size
-        ? 'Those stones were not beaded along a line — re-spacing works on stones placed with “Bead stones along the line”'
+        ? 'Those stones have no stored path or recipe — they were placed one at a time, or made before this was added'
         : 'Select the stones you want re-spaced first')
       return
     }
+    // every old bbox BEFORE anything is removed, so each design can be pinned
+    // back to where it already sits
+    const anchor = new Map<number, { x: number; y: number }>()
+    for (const st of stonesRef.current) {
+      if (st.el == null) continue
+      const a = anchor.get(st.el)
+      if (!a) anchor.set(st.el, { x: st.x, y: st.y })
+      else { a.x = Math.min(a.x, st.x); a.y = Math.min(a.y, st.y) }
+    }
     pushUndo(stonesRef.current)
-    const hit = new Set(targets)
+    const hit = new Set([...targets, ...recipes])
     const kept = stonesRef.current.filter((st) => st.el == null || !hit.has(st.el))
     const fresh: Stone[] = []
     for (const e of targets) {
@@ -2863,13 +2888,30 @@ export default function App() {
           fresh.push({ x: q.x, y: q.y, size: curSize, layer: 'outline', el: e, lay })
       })
     }
+    for (const e of recipes) {
+      const r = elementsRef.current[e]
+      const L = layerFor(stonesRef.current.find((st) => st.el === e) ?? { lay: activeLayerId })
+      const scaled = r.contours.map((c) => c.map((q) => ({ x: q.x * r.sx, y: q.y * r.sy })))
+      const made = contoursToStones(scaled, r.mode, r.wholeWord, L)
+      const a = anchor.get(e)
+      if (!made.length || !a) continue
+      let mX = Infinity, mY = Infinity
+      for (const p of made) { mX = Math.min(mX, p.x); mY = Math.min(mY, p.y) }
+      const dx = a.x - mX, dy = a.y - mY
+      for (const p of made)
+        fresh.push({ x: p.x + dx, y: p.y + dy, size: p.size ?? L.size, color: p.color, layer: p.layer ?? 'outline', el: e, lay: L.id })
+    }
     const was = stonesRef.current.length - kept.length
     const next = [...kept, ...fresh]
     stonesRef.current = next
     setStones(next)
     setSelection(new Set(fresh.map((_, i) => kept.length + i)))
-    setStatus(`Re-spaced ${targets.length} beaded line${targets.length === 1 ? '' : 's'}: ${was} stones → ${fresh.length} at ${curSize}`)
-  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo])
+    const what = [
+      targets.length ? `${targets.length} beaded line${targets.length === 1 ? '' : 's'}` : '',
+      recipes.length ? `${recipes.length} design${recipes.length === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' + ')
+    setStatus(`Re-spaced ${what}: ${was} stones → ${fresh.length} at ${curSize}`)
+  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo, layerFor, contoursToStones])
 
   // Spacing applies to the SELECTION when there is one. Changing the mm field
   // or a Dense/Standard/Open chip used to affect only the next placement,
