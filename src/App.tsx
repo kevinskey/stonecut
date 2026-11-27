@@ -6174,6 +6174,32 @@ export default function App() {
           title="Stones"
           tip={`${activeLayer.name} · outline stone ${curSize} (hole ${sizes[curSize]?.holeMm} mm) · fill stone ${fillSize} (hole ${sizes[fillSize]?.holeMm} mm) — sizes and colors are set per layer in the Layers panel.`}
         >
+          {/* With cut lines selected these chips STONE them, at the settings
+              below. Otherwise they set the placement for the selected design
+              or for the next text, image, or shape. Same question either way — outline, fill or
+              both — so it is one row, not a mode switch in one place and
+              four buttons in another. */}
+          {selVecs.size > 0 ? (
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <span className="dim" style={{ margin: '0 4px 0 0' }}>
+                Stone the selected line{selVecs.size === 1 ? '' : 's'}
+              </span>
+              {([['Outline', 'outline'], ['Fill', 'fill'], ['Outline + fill', 'both'], ['Bead along it', 'bead']] as const).map(([label, m]) => (
+                <button key={m} className="chip" onClick={() => stoneSelectedVectors(m)}>{label}</button>
+              ))}
+            </div>
+          ) : (
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <span className="dim" style={{ margin: '0 4px 0 0' }}>Stones</span>
+              {([['Outline only', 'outline'], ['Fill only', 'fill'], ['Outline + fill', 'both']] as const).map(([label, m]) => (
+                <button
+                  key={m}
+                  className={`chip ${stoneMode === m ? 'active' : ''}`}
+                  onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
+                >{label}</button>
+              ))}
+            </div>
+          )}
           {/* Outline and fill are two halves of ONE decision, so they read as
               one panel with two groups rather than two sections a scroll
               apart. The hole size sits above both: it belongs to the layer. */}
@@ -6233,32 +6259,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* With cut lines selected these chips STONE them, at the settings
-              above. With nothing selected they set what the next text, image
-              or shape will be. Same question either way — outline, fill or
-              both — so it is one row, not a mode switch in one place and
-              four buttons in another. */}
-          {selVecs.size > 0 ? (
-            <div className="chiprow" style={{ alignItems: 'center' }}>
-              <span className="dim" style={{ margin: '0 4px 0 0' }}>
-                Stone the selected line{selVecs.size === 1 ? '' : 's'}
-              </span>
-              {([['Outline', 'outline'], ['Fill', 'fill'], ['Outline + fill', 'both'], ['Bead along it', 'bead']] as const).map(([label, m]) => (
-                <button key={m} className="chip" onClick={() => stoneSelectedVectors(m)}>{label}</button>
-              ))}
-            </div>
-          ) : (
-            <div className="chiprow" style={{ alignItems: 'center' }}>
-              <span className="dim" style={{ margin: '0 4px 0 0' }}>Stones</span>
-              {([['Outline only', 'outline'], ['Fill only', 'fill'], ['Outline + fill', 'both']] as const).map(([label, m]) => (
-                <button
-                  key={m}
-                  className={`chip ${stoneMode === m ? 'active' : ''}`}
-                  onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
-                >{label}</button>
-              ))}
-            </div>
-          )}
           <div className={`stonegroup${stoneMode === 'outline' ? ' off' : ''}`}>
             <div className="stonegroup-head">
               Fill
