@@ -6225,20 +6225,32 @@ export default function App() {
             </div>
           </div>
 
-          {/* Turning fill ON is a mode, not a spacing — and it used to live
-              three times over (Text, Image trace, Shapes) with no way to say
-              it here. One switch drives all three, so the Fill group below
-              is live or greyed accordingly. */}
-          <div className="chiprow" style={{ alignItems: 'center' }}>
-            <span className="dim" style={{ margin: '0 4px 0 0' }}>Stones</span>
-            {([['Outline only', 'outline'], ['Fill only', 'fill'], ['Outline + fill', 'both']] as const).map(([label, m]) => (
-              <button
-                key={m}
-                className={`chip ${stoneMode === m ? 'active' : ''}`}
-                onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
-              >{label}</button>
-            ))}
-          </div>
+          {/* With cut lines selected these chips STONE them, at the settings
+              above. With nothing selected they set what the next text, image
+              or shape will be. Same question either way — outline, fill or
+              both — so it is one row, not a mode switch in one place and
+              four buttons in another. */}
+          {selVecs.size > 0 ? (
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <span className="dim" style={{ margin: '0 4px 0 0' }}>
+                Stone the selected line{selVecs.size === 1 ? '' : 's'}
+              </span>
+              {([['Outline', 'outline'], ['Fill', 'fill'], ['Outline + fill', 'both'], ['Bead along it', 'bead']] as const).map(([label, m]) => (
+                <button key={m} className="chip" onClick={() => stoneSelectedVectors(m)}>{label}</button>
+              ))}
+            </div>
+          ) : (
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <span className="dim" style={{ margin: '0 4px 0 0' }}>Stones</span>
+              {([['Outline only', 'outline'], ['Fill only', 'fill'], ['Outline + fill', 'both']] as const).map(([label, m]) => (
+                <button
+                  key={m}
+                  className={`chip ${stoneMode === m ? 'active' : ''}`}
+                  onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
+                >{label}</button>
+              ))}
+            </div>
+          )}
           <div className={`stonegroup${stoneMode === 'outline' ? ' off' : ''}`}>
             <div className="stonegroup-head">
               Fill
