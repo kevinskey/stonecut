@@ -741,6 +741,9 @@ export default function App() {
   // second: it sits on the board at an opacity you control, so the Draw and
   // Pen tools have something to follow whether or not it is ever auto-traced.
   const [refOn, setRefOn] = useState(true)
+  // Has the operator asked for an automatic trace of this image? Until they
+  // have, the import stays a backdrop and no stones are generated.
+  const [traceArmed, setTraceArmed] = useState(false)
   const [refOpacity, setRefOpacity] = useState(50)
   const [refAspect, setRefAspect] = useState(1) // natural height / width
   const [refPos, setRefPos] = useState<{ x: number; y: number } | null>(null) // mm; null centres it
@@ -748,7 +751,7 @@ export default function App() {
     setImageMaskUrl(null); setImageStoneUrl(null)
     if (!imageFile) { setImageSourceUrl(null); return }
     const url = URL.createObjectURL(imageFile); setImageSourceUrl(url)
-    setRefOn(true); setRefPos(null)
+    setRefOn(true); setRefPos(null); setTraceArmed(false)
     // aspect off the file itself, not off the traced raster: the backdrop has
     // to be right before any threshold has been chosen
     const probe = new Image()
@@ -1261,10 +1264,12 @@ export default function App() {
     return () => window.clearTimeout(t)
   }, [textPreview, wantStones, curSize, gap, sizes, textMode, outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, fontOpen, pinPreviewBase, textHeight])
 
-  // live IMAGE preview: same treatment text gets — settings changes re-stone
-  // the artwork automatically, nothing committed until you press Add
+  // live IMAGE preview: once you have ASKED for a trace, settings changes
+  // re-stone the artwork automatically, nothing committed until you press
+  // Add. Before that an import is just a reference image — Kevin imported a
+  // logo to trace by hand and got a cloud of stones over it uninvited.
   useEffect(() => {
-    if (!imageFile || mcLayers) return // multi-color preview owns the canvas
+    if (!imageFile || mcLayers || !traceArmed) return // multi-color preview owns the canvas
     // while the committed design is still regenerable in place, settings
     // changes morph IT (effect below) — a second preview stacked underneath
     // only confused things
@@ -6184,8 +6189,8 @@ export default function App() {
               <label style={{ flex: 'none', width: 110 }}>Width (mm)
                 <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
               </label>
-              <button className={pendingImage ? 'primary urgent' : ''} onClick={generateImage}>
-                {pendingImage ? `Add ${pendingImage} stones` : 'Add image stones'}
+              <button className={pendingImage ? 'primary urgent' : ''} onClick={() => { setTraceArmed(true); void generateImage() }}>
+                {pendingImage ? `Add ${pendingImage} stones` : 'Trace to stones'}
               </button>
             </div>
           )}
@@ -6307,16 +6312,16 @@ export default function App() {
                 <button disabled={!imageFile} onClick={() => { void imageAsCutLines() }}>
               Trace to cut lines (vinyl / stencil)
             </button>
-                <button className={pendingImage ? 'primary urgent' : ''} onClick={generateImage}>
-              {pendingImage ? `Add ${pendingImage} image stones to design` : 'Add image stones'}
-            </button>
+                <button className={pendingImage ? 'primary urgent' : ''} onClick={() => { setTraceArmed(true); void generateImage() }}>
+                  {pendingImage ? `Add ${pendingImage} image stones to design` : 'Trace to stones'}
+                </button>
               </div>
               <p className="hint">
                 Cut lines become vector paths — edit them with the Nodes tool, offset them, combine them
                 with Pathfinder; that is the vinyl and stencil route. Stones become holes in the design.
                 Both read the trace settings below.
               </p>
-              <details className="sec sub">
+              <details className="sec sub" onToggle={(e) => { if (e.currentTarget.open) setTraceArmed(true) }}>
                 <summary>Trace settings</summary>
                 <div className="sec-body">
                   {imageSourceUrl && !mcLayers && <div className="image-compare">
