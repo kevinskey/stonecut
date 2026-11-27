@@ -377,9 +377,10 @@ export default function App() {
   useEffect(() => { safeStorage.setItem('stonecut.fillgap', fillGapSet == null ? '' : String(fillGapSet)) }, [fillGapSet])
   const [workspace, setWorkspace] = useState('all')
   const [panelOpen, setPanelOpen] = useState(false)
-  // Opens on the Draw tool: Kevin wants to land in the app and draw, not
-  // pick a tool first. Every other tool is one click away on the rail.
-  const [tool, setTool] = useState<Tool>('draw')
+  // Opens on Select. Draw-on-launch was tried (2026-11-27) and reverted the
+  // same day: landing in a drawing tool means the first stray click on a
+  // finished design puts a stone in it.
+  const [tool, setTool] = useState<Tool>('select')
   const [addSize, setAddSize] = useState<'auto' | string>('auto') // stone size for manual adds
   const [outlineDesign, setOutlineDesign] = useState<'single' | 'double' | 'ghost' | 'centerline'>('single')
   const [strokePolicy, setStrokePolicy] = useState<'auto' | 'walls'>('auto')
@@ -5469,7 +5470,7 @@ export default function App() {
       ? 'Smooth curve: click along the curve you want; it bends through every point. Click the first point to close a smooth loop. Press N afterwards to adjust the handles.'
       : 'Straight: corners at every click. Switch Pen shape (in the bar above the board) to B\u00e9zier to draw with handles, or Smooth curve for a curve through your clicks.'
   const editTip = `${toolName} — tools are on the icon rail beside the board (V, A, N, P, D). ${toolHelp}${tool === 'pen' ? ` ${penHelp}` : ''}`
-  const sectionItems = ['Layers', 'Text', 'Stones', 'Fill', 'Shapes', 'Templates', 'Image', 'Vector cut', 'Align & Pathfinder', 'Edit', 'Production', 'Material', 'Cut']
+  const sectionItems = ['Layers', 'Text', 'Stones', 'Shapes', 'Templates', 'Image', 'Vector cut', 'Align & Pathfinder', 'Edit', 'Production', 'Material', 'Cut']
   const menus: Menu[] = [
     { label: 'File', items: [
       { label: 'New design', onClick: () => { clearAll(); adoptHandle(null, null) }, disabled: !hasStones && !pending && !vectors.length },
@@ -6159,88 +6160,95 @@ export default function App() {
         </Section>
         <Section
           title="Stones"
-          tip={`${activeLayer.name} · outline stone ${curSize} · hole ${sizes[curSize]?.holeMm} mm — size and color are set per layer in the Layers panel.`}
+          tip={`${activeLayer.name} · outline stone ${curSize} (hole ${sizes[curSize]?.holeMm} mm) · fill stone ${fillSize} (hole ${sizes[fillSize]?.holeMm} mm) — sizes and colors are set per layer in the Layers panel.`}
         >
+          {/* Outline and fill are two halves of ONE decision, so they read as
+              one panel with two groups rather than two sections a scroll
+              apart. The hole size sits above both: it belongs to the layer. */}
           <div className="grid2">
             <label>{curSize} hole ⌀ (mm)
               <input type="number" step={0.1} min={1} max={12} value={sizes[curSize].holeMm}
                 onChange={(e) => setSizes((prev) => ({ ...prev, [curSize]: { ...prev[curSize], holeMm: +e.target.value } }))} />
             </label>
-            <label>Spacing (mm)
-              <input type="number" step={0.1} min={0.4} max={15} value={gap} onChange={(e) => setGap(+e.target.value)} />
+            <label className="row" style={{ alignSelf: 'end', marginBottom: 10 }}>
+              <input type="checkbox" checked={uniformRhythm} onChange={(e) => setUniformRhythm(e.target.checked)} />
+              Uniform rhythm
             </label>
           </div>
-          <div className="chiprow">
-            {[['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]].map(([name, v]) => (
-              <button key={name as string} className={`chip ${gap === v ? 'active' : ''}`} onClick={() => setGap(v as number)}>{name}</button>
-            ))}
-          </div>
-          <label className="row">
-            <input type="checkbox" checked={uniformRhythm} onChange={(e) => setUniformRhythm(e.target.checked)} />
-            Uniform rhythm — verticals match horizontals per letter
-          </label>
-          {outlineDesign === 'double' && !canEcho && echoUpsize && (
-            <div className="sizeinfo warn">
-              Double outline doesn't fit at this size.
-              <div className="toolrow">
-                <button onClick={() => setTextHeight(echoUpsize)}>Upsize to {echoUpsize} mm</button>
-                <button onClick={() => setOutlineDesign('single')}>Use single outline</button>
-              </div>
+
+          <div className="stonegroup">
+            <div className="stonegroup-head">Outline</div>
+            <div className="grid2">
+              <label>Spacing (mm)
+                <input type="number" step={0.1} min={0.4} max={15} value={gap} onChange={(e) => setGap(+e.target.value)} />
+              </label>
+              <label>Pitch
+                <input type="number" value={((sizes[curSize]?.holeMm ?? 3) + gap).toFixed(1)} disabled readOnly title="Stone plus spacing — the distance between stone centres" />
+              </label>
             </div>
-          )}
-          <div className="grid2">
-            <label>Outline design
-              <select value={outlineDesign} onChange={(e) => setOutlineDesign(e.target.value as typeof outlineDesign)}>
-                <option value="single">Single outline</option>
-                <option value="double">
-                  {canEcho ? 'Double — echo row outside' : 'Double — needs upsize'}
-                </option>
-                <option value="ghost">Ghost — floats outside</option>
-                <option value="centerline">Single-line lettering</option>
-              </select>
-            </label>
-            <label>Narrow strokes
-              <select value={strokePolicy} disabled={outlineDesign === 'centerline'}
-                onChange={(e) => setStrokePolicy(e.target.value as typeof strokePolicy)}>
-                <option value="auto">Auto fallback</option>
-                <option value="walls">Force walls</option>
+            <div className="chiprow">
+              {[['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]].map(([name, v]) => (
+                <button key={name as string} className={`chip ${gap === v ? 'active' : ''}`} onClick={() => setGap(v as number)}>{name}</button>
+              ))}
+            </div>
+            {outlineDesign === 'double' && !canEcho && echoUpsize && (
+              <div className="sizeinfo warn">
+                Double outline doesn't fit at this size.
+                <div className="toolrow">
+                  <button onClick={() => setTextHeight(echoUpsize)}>Upsize to {echoUpsize} mm</button>
+                  <button onClick={() => setOutlineDesign('single')}>Use single outline</button>
+                </div>
+              </div>
+            )}
+            <div className="grid2">
+              <label>Design
+                <select value={outlineDesign} onChange={(e) => setOutlineDesign(e.target.value as typeof outlineDesign)}>
+                  <option value="single">Single outline</option>
+                  <option value="double">
+                    {canEcho ? 'Double — echo row outside' : 'Double — needs upsize'}
+                  </option>
+                  <option value="ghost">Ghost — floats outside</option>
+                  <option value="centerline">Single-line lettering</option>
+                </select>
+              </label>
+              <label>Narrow strokes
+                <select value={strokePolicy} disabled={outlineDesign === 'centerline'}
+                  onChange={(e) => setStrokePolicy(e.target.value as typeof strokePolicy)}>
+                  <option value="auto">Auto fallback</option>
+                  <option value="walls">Force walls</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="stonegroup">
+            <div className="stonegroup-head">
+              Fill
+              <span className="dim"> · {fillSize} · pitch {((sizes[fillSize]?.holeMm ?? 2.5) + fillGap).toFixed(1)} mm{fillGapSet == null ? ' · matching the outline' : ''}</span>
+            </div>
+            <div className="chiprow" style={{ alignItems: 'center' }}>
+              <span className="dim" style={{ margin: '0 4px 0 0' }}>Spacing {fillGap} mm</span>
+              {([['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]] as const).map(([name, v]) => (
+                <button key={name} className={`chip ${fillGapSet === v ? 'active' : ''}`} onClick={() => setFillGapSet(v)}>{name}</button>
+              ))}
+              <button className={`chip ${fillGapSet == null ? 'active' : ''}`} title="Follow the outline spacing above" onClick={() => setFillGapSet(null)}>Match outline</button>
+            </div>
+            <label>Style
+              <select value={fillStyle} onChange={(e) => setFillStyle(e.target.value as typeof fillStyle)}>
+                <option value="brick">Brick — offset rows</option>
+                <option value="grid">Grid — aligned rows</option>
+                <option value="concentric">Concentric — rows following the stroke</option>
+                <option value="radial">Radial — rays from the center</option>
               </select>
             </label>
           </div>
+
           <button className={`primary${pendingText ? ' urgent' : ''}`} disabled={!textOutput || !textPreview} onClick={addTextOutput}>
             {addTextLabel}
           </button>
           {wantLines && (
             <p className="hint">Cut lines follow the letter outlines — vinyl lettering, a stencil, or a border around the stones.</p>
           )}
-        </Section>
-        <Section title="Fill">
-          <div className="sizeinfo">
-            <b>{activeLayer.name}</b> · fill stone <b>{fillSize}</b> · hole {sizes[fillSize]?.holeMm} mm
-            <span> — set per layer in the Layers panel</span>
-          </div>
-          <div className="sizeinfo">
-            Fill pitch: stepped on the fill stone ·{' '}
-            <b>{((sizes[fillSize]?.holeMm ?? 2.5) + fillGap).toFixed(1)} mm</b>
-            <span> — {fillGapSet == null ? 'following the outline spacing in Stones' : 'set here, independent of the outline'}</span>
-          </div>
-          {/* The fill gets its own spacing: a dense fill under an open outline
-              is a real design. It follows the Stones value until set here. */}
-          <div className="chiprow" style={{ alignItems: 'center' }}>
-            <span className="dim" style={{ margin: '0 4px 0 0' }}>Fill spacing {fillGap} mm</span>
-            {([['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]] as const).map(([name, v]) => (
-              <button key={name} className={`chip ${fillGapSet === v ? 'active' : ''}`} onClick={() => setFillGapSet(v)}>{name}</button>
-            ))}
-            <button className={`chip ${fillGapSet == null ? 'active' : ''}`} title="Use whatever Stones · Spacing is set to" onClick={() => setFillGapSet(null)}>Match outline</button>
-          </div>
-          <label>Fill style
-            <select value={fillStyle} onChange={(e) => setFillStyle(e.target.value as typeof fillStyle)}>
-              <option value="brick">Brick — offset rows</option>
-              <option value="grid">Grid — aligned rows</option>
-              <option value="concentric">Concentric — rows following the stroke</option>
-              <option value="radial">Radial — rays from the center</option>
-            </select>
-          </label>
         </Section>
 
         <Section title="Shapes" defaultOpen={false}>
@@ -7186,7 +7194,7 @@ export default function App() {
           ['text', 'Add text', () => openSection('Text', 'input')],
           ['shapes', 'Add a shape', () => openSection('Shapes')],
           ['image', 'Trace an image', () => openSection('Image', 'input[type=file]')],
-          ['fill', 'Fill a shape with stones', () => openSection('Fill')],
+          ['fill', 'Outline and fill settings', () => openSection('Stones')],
           ['vector', 'Vector cut lines', () => openSection('Vector cut')],
           ['template', 'Templates', () => openSection('Templates')],
         ] as const).map(([icon, tip, run]) => (

@@ -554,7 +554,7 @@ details.sec summary { color: #b0bbd0; }
 .start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .start-actions button { min-height: 42px; }
 .saved-profile { padding: 10px; background: #202737; border: 1px solid #52617b; border-radius: 8px; }
-.app[data-workspace="design"] .panel > details.sec:not([data-section="Layers"]):not([data-section="Text"]):not([data-section="Stones"]):not([data-section="Fill"]):not([data-section="Shapes"]):not([data-section="Templates"]):not([data-section="Image"]):not([data-section="Vector cut"]),
+.app[data-workspace="design"] .panel > details.sec:not([data-section="Layers"]):not([data-section="Text"]):not([data-section="Stones"]):not([data-section="Shapes"]):not([data-section="Templates"]):not([data-section="Image"]):not([data-section="Vector cut"]),
 .app[data-workspace="prepare"] .panel > details.sec:not([data-section="Layers"]):not([data-section="Edit"]):not([data-section="Align & Pathfinder"]):not([data-section="Production"]),
 .app[data-workspace="produce"] .panel > details.sec:not([data-section="Production"]):not([data-section="Material"]):not([data-section="Cut"]) { display: none; }
 /* 900, not 760: iPad portrait is 768-834 CSS px, so the old cutoff put the
@@ -643,6 +643,28 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
 
 .layer-ctl { display: flex; gap: 8px; margin-top: 4px; position: relative; }
+
+/* Outline and fill as two groups inside one Stones panel: a hairline box and
+   a small caps heading, so each set of controls is obviously about one of
+   them and the shared hole size sits above both. */
+.stonegroup {
+  margin: 8px 0 0;
+  padding: 8px 10px 4px;
+  border: 1px solid #262c3a;
+  border-radius: 8px;
+  background: #10131a66;
+}
+.stonegroup-head {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #8b96ab;
+}
+.stonegroup-head .dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.stonegroup .chiprow { margin-bottom: 6px; }
+.stonegroup label:last-child { margin-bottom: 6px; }
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
 .layer-ctl .pick input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid #313949; border-radius: 6px; background: #10131a; flex: none; }
