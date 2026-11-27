@@ -2937,7 +2937,9 @@ export default function App() {
     if (!spacingSettled.current) { spacingSettled.current = true; return } // mount
     const t = window.setTimeout(() => respaceRef.current(true), 350)
     return () => window.clearTimeout(t)
-  }, [gap, fillGap])
+    // every STONES/FILL control that changes placement, not just spacing:
+    // with stones selected the panel is their master control
+  }, [gap, fillGap, fillStyle, outlineDesign, outlineStyle, uniformRhythm])
 
   const stoneSelectedVectors = useCallback((mode: 'bead' | StoneMode) => {
     const picked = vectors.filter((v) => selVecs.has(v.id))
