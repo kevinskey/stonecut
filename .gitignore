@@ -3,3 +3,10 @@ dist/
 .DS_Store
 release
 build/mas-certs
+# iOS build output: archives, exports, simulator derived data and the
+# screenshots generated for the App Store listing are all regenerable
+build/StoneCut-iOS.xcarchive/
+build/ios-export/
+build/simdd/
+build/screenshots/
+scripts/__pycache__/
