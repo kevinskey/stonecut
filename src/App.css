@@ -621,7 +621,12 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
   z-index: 30;
   top: calc(100% + 4px);
   left: 0;
-  width: 252px;
+  /* The panel sets overflow-y, which per spec forces horizontal clipping too,
+     so a popover wider than the panel's content box gets cut off rather than
+     overhanging it. 158px holds six swatches a row and fits under either
+     square; the Fill one flips to right-aligned below so it cannot run past
+     the panel edge either. */
+  width: 158px;
   padding: 8px 10px 10px;
   background: #1c2130;
   border: 1px solid #38415a;
@@ -635,6 +640,8 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 /* the 4px gap above would drop the hover; a transparent bridge keeps it */
 .swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
 .swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
+/* Fill is the right-hand control: anchor its popover to the right edge. */
+.layer-ctl label + label .swatchmenu { left: auto; right: 0; }
 .layer-ctl { display: flex; gap: 8px; margin-top: 4px; }
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
