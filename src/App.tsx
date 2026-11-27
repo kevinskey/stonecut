@@ -2897,25 +2897,20 @@ export default function App() {
   // the other modes treat the closed lines as a shape and run the same
   // outline / fill engine that text and the Shapes panel use, so the result
   // is a real element that resizes and re-stones like any other design.
-  // Re-space the selection at the CURRENT stone size and Spacing. Spacing is
+  // Re-thread beaded stones at the CURRENT stone size and Spacing. Spacing is
   // baked in when stones are placed, so changing the chips afterwards used to
-  // mean undo-and-place-again. Beaded stones re-thread along their stored
-  // path; everything with a recipe (text, image, shapes, a vector stoned as
-  // an outline) re-stones through regenElement.
+  // mean undo-and-bead-again; this re-runs the same placement over the stored
+  // path instead. Only beaded elements can do this — text and image designs
+  // regenerate through their own recipe.
   const respaceSelected = useCallback((quiet = false) => {
     const els = new Set<number>()
     for (const i of selection) { const st = stonesRef.current[i]; if (st?.el != null) els.add(st.el) }
     const targets = [...els].filter((e) => beads[e])
-    // Anything else with a stored recipe — text, image, shapes, a vector
-    // stoned as an outline — re-stones through regenElement, the same path a
-    // Shapes-panel spacing change already used. `fit` keeps the design the
-    // size it is on the board instead of letting the new pitch grow it.
-    const recipes = [...els].filter((e) => !beads[e] && elementsRef.current[e])
-    if (!targets.length && !recipes.length) {
+    if (!targets.length) {
       // `quiet` is the Spacing-field path: nothing selected is the normal
       // case there, and a scolding status line on every keystroke is noise
       if (!quiet) setStatus(els.size
-        ? 'Those stones have no stored path or recipe to re-space — they were placed one at a time, or beaded before this was added'
+        ? 'Those stones were not beaded along a line — re-spacing works on stones placed with “Bead stones along the line”'
         : 'Select the stones you want re-spaced first')
       return
     }
@@ -2932,27 +2927,12 @@ export default function App() {
       })
     }
     const was = stonesRef.current.length - kept.length
-    if (targets.length) {
-      const next = [...kept, ...fresh]
-      stonesRef.current = next
-      setStones(next)
-      setSelection(new Set(fresh.map((_, i) => kept.length + i)))
-    }
-    // recipe-backed designs re-stone in place, keeping their footprint
-    let regen = 0
-    for (const e of recipes) {
-      const r = elementsRef.current[e]
-      const box = elBoxOf(e)
-      if (!r || !box) continue
-      regenElement(e, r.sx, r.sy, box, 'nw', false, undefined, true)
-      regen++
-    }
-    const parts = [
-      targets.length ? `${was} stones → ${fresh.length} on ${targets.length} beaded line${targets.length === 1 ? '' : 's'}` : '',
-      regen ? `${regen} design${regen === 1 ? '' : 's'} re-stoned` : '',
-    ].filter(Boolean)
-    setStatus(`Re-spaced at ${curSize} · ${parts.join(' · ')}`)
-  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo, elBoxOf, regenElement])
+    const next = [...kept, ...fresh]
+    stonesRef.current = next
+    setStones(next)
+    setSelection(new Set(fresh.map((_, i) => kept.length + i)))
+    setStatus(`Re-spaced ${targets.length} beaded line${targets.length === 1 ? '' : 's'}: ${was} stones → ${fresh.length} at ${curSize}`)
+  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo])
 
   // Spacing applies to the SELECTION when there is one. Changing the mm field
   // or a Dense/Standard/Open chip used to affect only the next placement,
