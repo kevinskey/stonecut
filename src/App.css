@@ -610,8 +610,31 @@ details.sec summary { color: #b0bbd0; }
 .layer.active .layer-name { color: #fff; }
 input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .layer-count { flex: none; font-size: 11px; color: #8b96ab; }
-/* swatches open inside the active layer's card, not under the whole list */
-.layer-swatches { margin: 6px 0 0; cursor: default; }
+/* Colour swatches hang off the colour square and open on hover. Kept in the
+   flow of the layer card (position: relative on the square's wrapper) so the
+   card does not grow when they open. focus-within keeps it reachable from the
+   keyboard and from a tap, where there is no hover. */
+.swatchpop { position: relative; display: inline-flex; }
+.swatchmenu {
+  display: none;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 252px;
+  padding: 8px 10px 10px;
+  background: #1c2130;
+  border: 1px solid #38415a;
+  border-radius: 9px;
+  box-shadow: 0 10px 30px #0009;
+  font-size: 11px;
+  color: #8b96ab;
+  cursor: default;
+}
+.swatchmenu b { color: #e8edf7; }
+/* the 4px gap above would drop the hover; a transparent bridge keeps it */
+.swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+.swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
 .layer-ctl { display: flex; gap: 8px; margin-top: 4px; }
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }

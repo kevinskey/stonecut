@@ -5871,7 +5871,17 @@ export default function App() {
                   <div className="layer-ctl">
                     <label>Stones
                       <span className="pick">
-                        <input type="color" value={l.color} title="Outline stone color" onChange={(e) => setLayerColor(l.id, 'color', e.target.value)} />
+                        {/* The Lrisy swatches hang off the colour square and
+                            open on hover (focus-within covers keyboard and
+                            touch), instead of sitting open in the card and
+                            pushing every other layer down the panel. */}
+                        <span className="swatchpop" onClick={(e) => e.stopPropagation()}>
+                          <input type="color" value={l.color} title="Outline stone color — hover for the Lrisy swatches" onChange={(e) => setLayerColor(l.id, 'color', e.target.value)} />
+                          <span className="swatchmenu">
+                            <b>{l.name}</b> · stone colors
+                            <Swatches value={l.color} onPick={(c) => setLayerColor(l.id, 'color', c)} />
+                          </span>
+                        </span>
                         <select value={l.size} onChange={(e) => setLayerSize(l.id, 'size', e.target.value)}>
                           {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
                         </select>
@@ -5879,25 +5889,19 @@ export default function App() {
                     </label>
                     <label>Fill
                       <span className="pick">
-                        <input type="color" value={l.fillColor} title="Fill stone color" onChange={(e) => setLayerColor(l.id, 'fillColor', e.target.value)} />
+                        <span className="swatchpop" onClick={(e) => e.stopPropagation()}>
+                          <input type="color" value={l.fillColor} title="Fill stone color — hover for the Lrisy swatches" onChange={(e) => setLayerColor(l.id, 'fillColor', e.target.value)} />
+                          <span className="swatchmenu">
+                            <b>{l.name}</b> · fill colors
+                            <Swatches value={l.fillColor} onPick={(c) => setLayerColor(l.id, 'fillColor', c)} />
+                          </span>
+                        </span>
                         <select value={l.fillSize} onChange={(e) => setLayerSize(l.id, 'fillSize', e.target.value)}>
                           {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
                         </select>
                       </span>
                     </label>
                   </div>
-                  {/* The swatches belong to THIS layer, so they open inside
-                      its own card. They used to sit below the whole list,
-                      which with several layers put "Layer 1 · stone color
-                      swatches" under Layer 3 and read as Layer 3's. */}
-                  {active && (
-                    <div className="sizeinfo layer-swatches" onClick={(e) => e.stopPropagation()}>
-                      <b>{l.name}</b> · stone color swatches
-                      <Swatches value={l.color} onPick={(c) => setLayerColor(l.id, 'color', c)} />
-                      <div style={{ marginTop: 6 }}>fill color swatches</div>
-                      <Swatches value={l.fillColor} onPick={(c) => setLayerColor(l.id, 'fillColor', c)} />
-                    </div>
-                  )}
                 </div>
               )
             })}
