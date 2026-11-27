@@ -4362,7 +4362,7 @@ export default function App() {
           </>
         )}
         <div className="chiprow" style={{ marginTop: 8, marginBottom: 0, alignItems: 'center' }}>
-          <span className="dim" style={{ margin: '0 4px 0 0' }}>Spacing {gap} mm</span>
+          <span className="dim" style={{ margin: '0 4px 0 0' }}>Outline spacing {gap} mm</span>
           {[['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]].map(([name, v]) => (
             <button key={name as string} className={`chip ${gap === v ? 'active' : ''}`} onClick={() => setGap(v as number)}>{name}</button>
           ))}
@@ -6220,7 +6220,7 @@ export default function App() {
           <div className="sizeinfo">
             Fill pitch: stepped on the fill stone ·{' '}
             <b>{((sizes[fillSize]?.holeMm ?? 2.5) + fillGap).toFixed(1)} mm</b>
-            <span> — {fillGapSet == null ? 'following Stones · Spacing' : 'set here, independent of the outline'}</span>
+            <span> — {fillGapSet == null ? 'following the outline spacing in Stones' : 'set here, independent of the outline'}</span>
           </div>
           {/* The fill gets its own spacing: a dense fill under an open outline
               is a real design. It follows the Stones value until set here. */}
