@@ -366,6 +366,15 @@ export default function App() {
   // Selected cut-line objects (several at once: shift-click, marquee).
   const [selVecs, setSelVecs] = useState<Set<number>>(() => new Set())
   const [gap, setGap] = useState(initialDesign?.context?.gap ?? 0.8) // min edge-to-edge gap between holes, mm
+  // Fill spacing is its OWN control, but follows the outline's until it is
+  // set: a dense fill under an open outline is a real design, and so is one
+  // number for both. null means follow; a number means the operator chose.
+  const [fillGapSet, setFillGapSet] = useState<number | null>(() => {
+    const raw = safeStorage.getItem('stonecut.fillgap')
+    const n = raw == null || raw === '' ? NaN : +raw
+    return Number.isFinite(n) && n >= 0 ? n : null
+  })
+  useEffect(() => { safeStorage.setItem('stonecut.fillgap', fillGapSet == null ? '' : String(fillGapSet)) }, [fillGapSet])
   const [workspace, setWorkspace] = useState('all')
   const [panelOpen, setPanelOpen] = useState(false)
   // Opens on the Draw tool: Kevin wants to land in the app and draw, not
@@ -400,6 +409,7 @@ export default function App() {
   const layerShown = useCallback((s: { lay?: number }) => layerMap.get(layerOf(s))?.visible ?? true, [layerMap])
   // pickable? hidden or locked layers can't be selected, erased or dragged
   const layerOpen = useCallback((s: { lay?: number }) => { const l = layerMap.get(layerOf(s)); return !l || (l.visible && !l.locked) }, [layerMap])
+  const fillGap = fillGapSet ?? gap
   const curSize = activeLayer.size
   const fillSize = activeLayer.fillSize
   const outlineColor = activeLayer.color
@@ -1173,7 +1183,7 @@ export default function App() {
         // design lands the moment the picker closes.
         if (textMode !== 'outline' && !fontOpen) {
           const fHole = sizes[fillSize]?.holeMm ?? 2.5
-          const fGap = hardGapOf(gap)
+          const fGap = hardGapOf(fillGap)
           // EVEN SPACING FIRST: the fill continues the outline's rhythm, so a
           // letter reads as one uniform field of stones rather than an outline
           // with a differently-paced infill. The customer picks the fill STONE
@@ -1273,7 +1283,7 @@ export default function App() {
       }
     }, 350)
     return () => window.clearTimeout(t)
-  }, [textPreview, wantStones, curSize, gap, sizes, textMode, outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, fontOpen, pinPreviewBase, textHeight])
+  }, [textPreview, wantStones, curSize, gap, fillGap, sizes, textMode, outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, fontOpen, pinPreviewBase, textHeight])
 
   // live IMAGE preview: once you have ASKED for a trace, settings changes
   // re-stone the artwork automatically, nothing committed until you press
@@ -1337,7 +1347,7 @@ export default function App() {
         pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
         if (imgMode !== 'outline') {
           const fHole = sizes[fillSize]?.holeMm ?? 2.5
-          const fGap = hardGapOf(gap)
+          const fGap = hardGapOf(fillGap)
           // The lattice steps on the FILL stone's own pitch, not the outline's.
           // Inheriting the outline rhythm spaces small fill stones as if they
           // were the big outline ones, which reads as padding on both axes.
@@ -1366,7 +1376,7 @@ export default function App() {
       }
     }, 350)
     return () => window.clearTimeout(t)
-  }, [imageFile, mcLayers, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, gap,
+  }, [imageFile, mcLayers, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, gap, fillGap,
       outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, pinPreviewBase])
 
   // ---------- generation ----------
@@ -1406,14 +1416,14 @@ export default function App() {
     pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
     if (mode !== 'outline') {
       const fHole = sizes[L.fillSize]?.holeMm ?? 2.5
-      const fGap = hardGapOf(gap)
+      const fGap = hardGapOf(fillGap)
       // The lattice steps on the FILL stone's own pitch, not the outline's.
       // Inheriting the outline rhythm spaces small fill stones as if they
       // were the big outline ones, which reads as padding on both axes.
       // The DESIGN spacing applies to the fill too: fGap is only the legal
       // floor (capped at 1.2 mm), so stepping on fHole + fGap made Open and
       // Scatter fill exactly like Standard — "no difference" on the board.
-      const fRhythm = fHole + gap
+      const fRhythm = fHole + fillGap
         // A fill stone only has to sit inside the shape; its clearance from
           // the outline is already enforced per-pair by fIdx below. Insetting a
           // whole rhythm as well padded the fill twice and left a dead band
@@ -1428,7 +1438,7 @@ export default function App() {
     }
       return pts
     },
-    [activeLayer, gap, sizes, uniformRhythm, outlineDesign, outlineStyle, fillStyle],
+    [activeLayer, gap, fillGap, sizes, uniformRhythm, outlineDesign, outlineStyle, fillStyle],
   )
 
   const generateText = useCallback(() => {
@@ -1517,7 +1527,7 @@ export default function App() {
       pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
       if (imgMode !== 'outline') {
         const fHole = sizes[fillSize]?.holeMm ?? 2.5
-        const fGap = hardGapOf(gap)
+        const fGap = hardGapOf(fillGap)
         // The lattice steps on the FILL stone's own pitch, not the outline's.
         // Inheriting the outline rhythm spaces small fill stones as if they
         // were the big outline ones, which reads as padding on both axes.
@@ -1525,7 +1535,7 @@ export default function App() {
         // floor (capped at 1.2 mm), so stepping on fHole + fGap made Open and
         // Scatter fill an image exactly like Standard — "Spacing has no
         // effect". The text/shape path fixed this; the image path never got it.
-        const fRhythm = fHole + gap
+        const fRhythm = fHole + fillGap
         const fInset = fHole / 2 + 0.1
         const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
         // ...and the outline stones have to be IN the index, or the lattice
@@ -1585,7 +1595,7 @@ export default function App() {
     }, 650)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, fillStyle, fillSize, curSize, gap, sizes, outlineDesign, strokePolicy, uniformRhythm, imageFile])
+  }, [imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, fillStyle, fillSize, curSize, gap, fillGap, sizes, outlineDesign, strokePolicy, uniformRhythm, imageFile])
 
   // ---------- multi-color trace ----------
   const traceColors = useCallback(async () => {
@@ -1611,7 +1621,7 @@ export default function App() {
       const rhythm = hole + gap
       const idx = new SpacingIndex(hole + hardGap)
       const fHole = sizes[fillSize]?.holeMm ?? 2.5
-      const fGap = hardGapOf(gap)
+      const fGap = hardGapOf(fillGap)
       const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
       const pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[] = []
       const allOutline: { x: number; y: number }[] = []
@@ -1635,7 +1645,7 @@ export default function App() {
       }
       return pts
     },
-    [sizes, curSize, gap, fillSize, imgMode, outlineDesign, outlineStyle, uniformRhythm, fillStyle],
+    [sizes, curSize, gap, fillGap, fillSize, imgMode, outlineDesign, outlineStyle, uniformRhythm, fillStyle],
   )
   // live preview whenever the layers or stone settings change
   useEffect(() => {
@@ -2927,7 +2937,7 @@ export default function App() {
     if (!spacingSettled.current) { spacingSettled.current = true; return } // mount
     const t = window.setTimeout(() => respaceRef.current(true), 350)
     return () => window.clearTimeout(t)
-  }, [gap])
+  }, [gap, fillGap])
 
   const stoneSelectedVectors = useCallback((mode: 'bead' | StoneMode) => {
     const picked = vectors.filter((v) => selVecs.has(v.id))
@@ -6145,11 +6155,10 @@ export default function App() {
             </div>
           </details>
         </Section>
-        <Section title="Stones">
-          <div className="sizeinfo">
-            <b>{activeLayer.name}</b> · outline stone <b>{curSize}</b> · hole {sizes[curSize]?.holeMm} mm
-            <span> — size and color are set per layer in the Layers panel</span>
-          </div>
+        <Section
+          title="Stones"
+          tip={`${activeLayer.name} · outline stone ${curSize} · hole ${sizes[curSize]?.holeMm} mm — size and color are set per layer in the Layers panel.`}
+        >
           <div className="grid2">
             <label>{curSize} hole ⌀ (mm)
               <input type="number" step={0.1} min={1} max={12} value={sizes[curSize].holeMm}
@@ -6209,9 +6218,18 @@ export default function App() {
             <span> — set per layer in the Layers panel</span>
           </div>
           <div className="sizeinfo">
-            Even spacing: stepped on the fill stone ·{' '}
-            <b>{((sizes[fillSize]?.holeMm ?? 2.5) + hardGapOf(gap)).toFixed(1)} mm</b>
-            <span> — set it in Stones · Spacing</span>
+            Fill pitch: stepped on the fill stone ·{' '}
+            <b>{((sizes[fillSize]?.holeMm ?? 2.5) + fillGap).toFixed(1)} mm</b>
+            <span> — {fillGapSet == null ? 'following Stones · Spacing' : 'set here, independent of the outline'}</span>
+          </div>
+          {/* The fill gets its own spacing: a dense fill under an open outline
+              is a real design. It follows the Stones value until set here. */}
+          <div className="chiprow" style={{ alignItems: 'center' }}>
+            <span className="dim" style={{ margin: '0 4px 0 0' }}>Fill spacing {fillGap} mm</span>
+            {([['Dense', 0.5], ['Standard', 0.8], ['Open', 3], ['Scatter', 8]] as const).map(([name, v]) => (
+              <button key={name} className={`chip ${fillGapSet === v ? 'active' : ''}`} onClick={() => setFillGapSet(v)}>{name}</button>
+            ))}
+            <button className={`chip ${fillGapSet == null ? 'active' : ''}`} title="Use whatever Stones · Spacing is set to" onClick={() => setFillGapSet(null)}>Match outline</button>
           </div>
           <label>Fill style
             <select value={fillStyle} onChange={(e) => setFillStyle(e.target.value as typeof fillStyle)}>
