@@ -5,7 +5,12 @@ import { pointInPoly } from './fill'
 // is a hole and stays with its parent; disjoint top-level contours whose
 // x-ranges overlap (an i's dot over its stem) stay together. Returns groups
 // of contour indices; one group means "nothing to split".
-export const splitContoursIntoLetters = (paths: Pt[][]): number[][] => {
+//
+// `mergeColumns` is the typesetting half of that rule. It is WRONG for
+// traced artwork: a paw print's toes sit above its pad, so every contour
+// shares an x-range and the whole drawing collapses into one "letter" that
+// cannot be ungrouped. Pass false to get one group per top-level contour.
+export const splitContoursIntoLetters = (paths: Pt[][], mergeColumns = true): number[][] => {
   if (paths.length < 2) return [paths.map((_, i) => i)]
   const bb = paths.map((c) => {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -31,7 +36,7 @@ export const splitContoursIntoLetters = (paths: Pt[][]): number[][] => {
   let cur: number[] = []
   let curMax = -Infinity
   for (const t of sorted) {
-    if (!cur.length || bb[t].minX <= curMax + 0.01) { cur.push(t); curMax = Math.max(curMax, bb[t].maxX) }
+    if (!cur.length || (mergeColumns && bb[t].minX <= curMax + 0.01)) { cur.push(t); curMax = Math.max(curMax, bb[t].maxX) }
     else { groups.push(cur); cur = [t]; curMax = bb[t].maxX }
   }
   if (cur.length) groups.push(cur)
@@ -40,3 +45,7 @@ export const splitContoursIntoLetters = (paths: Pt[][]): number[][] => {
     return paths.map((_, i) => i).filter((i) => set.has(topOf(i)))
   })
 }
+
+// One object per top-level contour, holes kept with their parent — the right
+// rule for traced art, where shapes stack vertically.
+export const splitContoursIntoShapes = (paths: Pt[][]): number[][] => splitContoursIntoLetters(paths, false)

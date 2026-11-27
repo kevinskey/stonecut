@@ -9,7 +9,7 @@ import type { MaterialPreset, Pt, Stone, StoneSpec } from './model'
 import { SpacingIndex, bareFrac, capGaps, debugSpans, debugStones, spinedWidths, fillByGlyph, fillStones, offsetRows, outlineOrSpine, pointInPoly, rasterizeContours } from './fill'
 import { arcContours, loadFontFile, parseFontBuffer, textToContours } from './text'
 import { findOverlaps } from './geometry'
-import { splitContoursIntoLetters } from './contours'
+import { splitContoursIntoLetters, splitContoursIntoShapes } from './contours'
 import { offsetPaths } from './offset'
 import { Icon } from './icons'
 import { grantedCutter } from './usb'
@@ -4882,7 +4882,10 @@ export default function App() {
       {
         const paths = vecPaths(v)
         if (paths.length < 2) continue
-        const groups = splitContoursIntoLetters(paths)
+        // letters first (keeps an i's dot with its stem), then fall back to
+        // one piece per top-level shape — traced art has no columns
+        let groups = splitContoursIntoLetters(paths)
+        if (groups.length < 2) groups = splitContoursIntoShapes(paths)
         if (groups.length < 2) continue
         const pieces: VecItem[] = groups.map((g, k) => {
           const cs = g.map((i) => paths[i])
@@ -4905,7 +4908,7 @@ export default function App() {
         splits.set(v.id, pieces)
       }
     }
-    if (!newIds.length) { setStatus('Nothing to ungroup — that object is a single shape'); return }
+    if (!newIds.length) { setStatus('Nothing to ungroup — that object is one shape with no separate pieces'); return }
     mutateVectors((prev) =>
       prev.flatMap((n) => (splits.has(n.id) ? splits.get(n.id)! : [n])))
     setSelVecs(new Set(newIds))
@@ -4920,8 +4923,9 @@ export default function App() {
     if (el == null) { setStatus('Double-click a stone design first, then ungroup it'); return }
     const r = elementsRef.current[el]
     if (!r) { setStatus('This design has no stored outline to split'); return }
-    const groups = splitContoursIntoLetters(r.contours)
-    if (groups.length < 2) { setStatus('Nothing to ungroup — that design is a single letter'); return }
+    let groups = splitContoursIntoLetters(r.contours)
+    if (groups.length < 2) groups = splitContoursIntoShapes(r.contours)
+    if (groups.length < 2) { setStatus('Nothing to ungroup — that design is a single shape'); return }
     const scaled = r.contours.map((c) => c.map((q) => ({ x: q.x * r.sx, y: q.y * r.sy })))
     let sMinX = Infinity, sMinY = Infinity
     for (const c of scaled) for (const q of c) { sMinX = Math.min(sMinX, q.x); sMinY = Math.min(sMinY, q.y) }
@@ -5398,7 +5402,7 @@ export default function App() {
       { label: 'Distribute horizontally', disabled: alignCount < 3, onClick: () => distributeSelected('x', 'centers') },
       { label: 'Distribute vertically', disabled: alignCount < 3, onClick: () => distributeSelected('y', 'centers') },
       'sep',
-      { label: 'Ungroup — split into letters', disabled: !selVecs.size, onClick: ungroup },
+      { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: ungroup },
       'sep',
       { label: 'Step & repeat…', disabled: !hasStones && !vectors.length, onClick: () => openSection('Production') },
       { label: 'Scatter spray around selection…', disabled: !selection.size && !selVecs.size, onClick: () => openSection('Scatter spray') },
@@ -6526,7 +6530,7 @@ export default function App() {
               <button disabled={!selVecs.size} onClick={() => applyOffset(-1)}>Shrink</button>
             </div>
           </div>
-          <button style={{ marginTop: 8 }} disabled={!selVecs.size} onClick={ungroup}>Ungroup — split into letters</button>
+          <button style={{ marginTop: 8 }} disabled={!selVecs.size} onClick={ungroup}>Ungroup — split into pieces</button>
           <p className="hint">Splits a text cut-line object into one object per letter (holes stay with their letter), so you can move or restyle letters independently.</p>
         </Section>
 
@@ -7459,7 +7463,7 @@ export default function App() {
                   { label: 'Stone as a shape — outline', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('outline')) },
                   { label: 'Stone as a shape — outline + fill', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('both')) },
                   'sep',
-                  { label: 'Ungroup — split into letters', disabled: !selVecs.size, onClick: () => run(ungroup) },
+                  { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: () => run(ungroup) },
                   { label: 'Rotate 90° CW', onClick: () => run(() => rotateSelection(90)) },
                   { label: 'Rotate 90° CCW', onClick: () => run(() => rotateSelection(-90)) },
                   { label: 'Flip horizontal', onClick: () => run(() => flipSelection('h')) },
