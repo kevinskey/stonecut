@@ -2905,11 +2905,17 @@ export default function App() {
           fresh.push({ x: q.x, y: q.y, size: curSize, layer: 'outline', el: e, lay })
       })
     }
+    // outline / fill / both follows the panel when the three sources agree,
+    // so picking a mode with a design selected RE-MAKES it that way rather
+    // than only governing the next thing placed
+    const modeNow = new Map<number, StoneMode>()
     for (const e of recipes) {
       const r = elementsRef.current[e]
+      const mode = stoneMode ?? r.mode
+      if (mode !== r.mode) modeNow.set(e, mode)
       const L = layerFor(stonesRef.current.find((st) => st.el === e) ?? { lay: activeLayerId })
       const scaled = r.contours.map((c) => c.map((q) => ({ x: q.x * r.sx, y: q.y * r.sy })))
-      const made = contoursToStones(scaled, r.mode, r.wholeWord, L)
+      const made = contoursToStones(scaled, mode, r.wholeWord, L)
       const a = anchor.get(e)
       if (!made.length || !a) continue
       let cx = 0, cy = 0
@@ -2917,6 +2923,12 @@ export default function App() {
       const dx = a.x - cx / made.length, dy = a.y - cy / made.length
       for (const p of made)
         fresh.push({ x: p.x + dx, y: p.y + dy, size: p.size ?? L.size, color: p.color, layer: p.layer ?? 'outline', el: e, lay: L.id })
+    }
+    if (modeNow.size) {
+      const withMode = { ...elementsRef.current }
+      for (const [e, mode] of modeNow) withMode[e] = { ...withMode[e], mode }
+      elementsRef.current = withMode
+      setElements(withMode)
     }
     const was = stonesRef.current.length - kept.length
     const next = [...kept, ...fresh]
@@ -2928,7 +2940,7 @@ export default function App() {
       recipes.length ? `${recipes.length} design${recipes.length === 1 ? '' : 's'}` : '',
     ].filter(Boolean).join(' + ')
     setStatus(`Re-spaced ${what}: ${was} stones → ${fresh.length} at ${curSize}`)
-  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo, layerFor, contoursToStones])
+  }, [selection, beads, curSize, activeLayerId, stonesAlongPath, pushUndo, layerFor, contoursToStones, stoneMode])
 
   // Spacing applies to the SELECTION when there is one. Changing the mm field
   // or a Dense/Standard/Open chip used to affect only the next placement,
