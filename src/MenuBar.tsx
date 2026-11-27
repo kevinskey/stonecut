@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 
 // Desktop-style menu bar: click a title to open, hover across titles while
 // one is open, Escape or a click elsewhere closes. Items are plain
@@ -8,7 +9,10 @@ export type MenuItem =
   | 'sep'
 export interface Menu { label: string; items: MenuItem[] }
 
-export function MenuBar({ brand, menus }: { brand?: string; menus: Menu[] }) {
+// `right` rides at the far end of the same row: the workspace switch and
+// the recovery status used to be two more full-width strips under this one,
+// which cost ~70px of board before anything was drawn.
+export function MenuBar({ brand, menus, right }: { brand?: string; menus: Menu[]; right?: ReactNode }) {
   const [open, setOpen] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -68,6 +72,7 @@ export function MenuBar({ brand, menus }: { brand?: string; menus: Menu[] }) {
           )}
         </div>
       ))}
+      {right && <div className="menubar-right">{right}</div>}
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type opentype from 'opentype.js'
 import { DEFAULT_PRESETS, DEFAULT_SIZES } from './model'
 import { layerOf, makeLayer, nextLayerId, nextLayerName, resolveLayers } from './layers'
-import { anchorAt, autoSmooth, bezToBase, flattenPath, hasHandle, nearestOnPath, polylineToBez, smoothThroughPts, splitAt, transformBez } from './bezier'
+import { anchorAt, autoSmooth, bezToBase, flattenPath, hasHandle, nearestOnPath, polylineToBez, simplifyPath, smoothThroughPts, splitAt, transformBez } from './bezier'
 import type { BezAnchor, BezPath } from './bezier'
 import type { Layer } from './layers'
 import type { MaterialPreset, Pt, Stone, StoneSpec } from './model'
@@ -11,6 +11,7 @@ import { arcContours, loadFontFile, parseFontBuffer, textToContours } from './te
 import { findOverlaps } from './geometry'
 import { splitContoursIntoLetters } from './contours'
 import { offsetPaths } from './offset'
+import { Icon } from './icons'
 import { grantedCutter } from './usb'
 import { distToPaths, parseSvgToPaths, pathsToD } from './vector'
 import { booleanPaths } from './boolean'
@@ -21,6 +22,7 @@ import type { FSFileHandle } from './filesys'
 import { analyzeImage, imageToColorLayers, imageToCutContours, imageToRaster } from './image'
 import type { ColorLayer, ImageAnalysis } from './image'
 import { download, gpglTestShape, placementGuideHtml, stoneBom, toDXF, toSVG, workOrderHtml } from './export'
+import { clearPendingSave, flushPendingSave, pendingSaveName, saveFile } from './save-target'
 import { buildPublishPayload, getPublishKey, publishToTsb, renderPreviewPng, setPublishKey, snapshotPublishDesign } from './publish'
 import type { OriginCorner } from './export'
 import { SHAPE_NAMES, shapeToContours } from './shapes'
@@ -38,6 +40,9 @@ import { parseProject, readProjectFileText } from './project'
 import type { Elements, VecItem, Project, ProjectContext, CutterProfile, Recipe, TextMeta } from './project'
 import { preflight, validateConditions } from './preflight'
 import { safeStorage } from './storage'
+import { coarsePointer, hasWebUSB } from './platform'
+import type { PointerKind } from './pointer'
+import { TouchTracker, handleScale, kindOf, pinchZoomFactor, slopScale } from './pointer'
 import { saveProjectVersion, listProjectVersions, readProjectVersion } from './project-history'
 import type { VersionSummary } from './project-history'
 import './App.css'
@@ -52,7 +57,7 @@ const PACKAGED = !location.protocol.startsWith('http')
 const TSB_ORIGIN = 'https://rhinestones.tshirtbrothers.com'
 const tsbApi = (path: string) => (PACKAGED ? TSB_ORIGIN + path : path)
 
-type Tool = 'select' | 'add' | 'node' | 'pen'
+type Tool = 'select' | 'add' | 'node' | 'pen' | 'draw'
 type StoneMode = 'outline' | 'fill' | 'both'
 // What a committed design was generated FROM, kept so it can be re-stoned
 // at another size. Contours are normalised to a (0,0) top-left corner at
@@ -165,14 +170,18 @@ function AlignIcon({ kind }: { kind: string }) {
   return <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">{body}</svg>
 }
 
-function Section({ title, defaultOpen = false, children }: {
+// `tip` is the section's explainer. It hangs off the header as a tooltip
+// rather than a paragraph of body text: the standing explanation was pushing
+// the controls it describes off the first screen of the sidebar.
+function Section({ title, defaultOpen = false, tip, children }: {
   title: string
   defaultOpen?: boolean
+  tip?: string
   children: React.ReactNode
 }) {
   return (
     <details className="sec" data-section={title} open={defaultOpen}>
-      <summary>{title}</summary>
+      <summary title={tip}>{title}</summary>
       <div className="sec-body">{children}</div>
     </details>
   )
@@ -219,6 +228,8 @@ const ZOOM_MAX = 40
 // browser so a refresh, a crash, or a closed tab does not wipe the work.
 // Settings were always saved; the stones were the one thing that was not.
 const DESIGN_KEY = 'stonecut.design'
+// 'on' | 'off' | absent. Absent means decide automatically — see fingerDraw.
+const FINGER_DRAW_KEY = 'stonecut.fingerDraw'
 let recoveryLoadError: string | null = null
 function loadDesign(): Project | null {
   try {
@@ -299,11 +310,13 @@ function Swatches({ value, onPick }: { value: string; onPick: (c: string) => voi
 
 export default function App() {
   const [initialDesign] = useState(loadDesign)
-  // Start card on an empty board. Kevin wanted to land on a blank board and
-  // get going, so "Blank project" dismisses it and the checkbox remembers
-  // that; File → "Show start screen" brings it back.
-  const [startCardPref, setStartCardPref] = useState(() => safeStorage.getItem('stonecut.startcard') !== '0')
-  useEffect(() => { safeStorage.setItem('stonecut.startcard', startCardPref ? '1' : '0') }, [startCardPref])
+  // Start card on an empty board, OFF by default: Kevin wants to land on a
+  // blank board with the Draw tool live, not clear a card first. File →
+  // "Show start screen" turns it back on and the checkbox remembers that.
+  // Key is `startcard2`: the old one was already written as "1" on every
+  // launch, so reusing it would have left existing installs on the card.
+  const [startCardPref, setStartCardPref] = useState(() => safeStorage.getItem('stonecut.startcard2') === '1')
+  useEffect(() => { safeStorage.setItem('stonecut.startcard2', startCardPref ? '1' : '0') }, [startCardPref])
   const [startCardShown, setStartCardShown] = useState(startCardPref)
   const savedDesign = useRef(initialDesign)
   const [release, setRelease] = useState('')
@@ -347,7 +360,9 @@ export default function App() {
   const [gap, setGap] = useState(initialDesign?.context?.gap ?? 0.8) // min edge-to-edge gap between holes, mm
   const [workspace, setWorkspace] = useState('all')
   const [panelOpen, setPanelOpen] = useState(false)
-  const [tool, setTool] = useState<Tool>('select')
+  // Opens on the Draw tool: Kevin wants to land in the app and draw, not
+  // pick a tool first. Every other tool is one click away on the rail.
+  const [tool, setTool] = useState<Tool>('draw')
   const [addSize, setAddSize] = useState<'auto' | string>('auto') // stone size for manual adds
   const [outlineDesign, setOutlineDesign] = useState<'single' | 'double' | 'ghost' | 'centerline'>('single')
   const [strokePolicy, setStrokePolicy] = useState<'auto' | 'walls'>('auto')
@@ -544,6 +559,15 @@ export default function App() {
   const boardWmm = boardWIn * 25.4
   const boardHmm = boardHIn * 25.4
   const [status, setStatus] = useState('Ready')
+  // Can this host reach the Graphtec at all? Fixed for the life of the page:
+  // WebUSB does not appear at runtime. On the iPad companion this is false,
+  // which turns the cut controls into export controls rather than leaving a
+  // dead button behind.
+  const cutterReachable = useMemo(() => hasWebUSB(), [])
+  // An export whose bytes are built but which lost the user gesture it needed
+  // to reach the iPadOS share sheet. Holds the filename; the blob itself sits
+  // in save-target.ts. Null on every host that can just download.
+  const [pendingSave, setPendingSave] = useState<string | null>(null)
   // resizable sidebar: drag the strip between the panel and the canvas
   const [panelW, setPanelW] = useState(() => {
     const v = +(safeStorage.getItem('stonecut.panelw') ?? 300)
@@ -713,10 +737,23 @@ export default function App() {
   const [imageMaskUrl, setImageMaskUrl] = useState<string | null>(null)
   const [imageStoneUrl, setImageStoneUrl] = useState<string | null>(null)
   const [imageHeightMm, setImageHeightMm] = useState(100)
+  // An imported image is a thing you TRACE OVER first and a stone source
+  // second: it sits on the board at an opacity you control, so the Draw and
+  // Pen tools have something to follow whether or not it is ever auto-traced.
+  const [refOn, setRefOn] = useState(true)
+  const [refOpacity, setRefOpacity] = useState(50)
+  const [refAspect, setRefAspect] = useState(1) // natural height / width
+  const [refPos, setRefPos] = useState<{ x: number; y: number } | null>(null) // mm; null centres it
   useEffect(() => {
     setImageMaskUrl(null); setImageStoneUrl(null)
     if (!imageFile) { setImageSourceUrl(null); return }
     const url = URL.createObjectURL(imageFile); setImageSourceUrl(url)
+    setRefOn(true); setRefPos(null)
+    // aspect off the file itself, not off the traced raster: the backdrop has
+    // to be right before any threshold has been chosen
+    const probe = new Image()
+    probe.onload = () => setRefAspect(probe.naturalWidth ? probe.naturalHeight / probe.naturalWidth : 1)
+    probe.src = url
     return () => URL.revokeObjectURL(url)
   }, [imageFile])
   // ---- T-Shirt Brothers shape library (art-library API via dev proxy) ----
@@ -975,6 +1012,23 @@ export default function App() {
   const previewOffsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
   // horizontal twin of previewBaseY — the preview is draggable before Add
   const [previewOffX, setPreviewOffX] = useState(10)
+  // Where the reference image sits on the board, in mm. Centred until the
+  // operator moves it; width is the same number the trace uses, so what is
+  // traced comes out the size of what was traced over.
+  const refBox = useMemo(() => {
+    const w = imgWidth
+    const h = imgWidth * refAspect
+    return { w, h, x: refPos?.x ?? Math.max(0, (boardWmm - w) / 2), y: refPos?.y ?? Math.max(0, (boardHmm - h) / 2) }
+  }, [imgWidth, refAspect, refPos, boardWmm, boardHmm])
+  // A fresh import parks the stone preview ON the reference image: a trace
+  // that lands in the corner while the artwork sits mid-board reads as the
+  // wrong thing having been traced. Dragging the preview still wins after.
+  useEffect(() => {
+    if (!imageFile) return
+    setPreviewOffX(refBox.x); setPreviewBaseY(refBox.y)
+    // only on a new file — following refBox would fight a dragged preview
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageFile])
   const previewDragRef = useRef<{ x: number; y: number } | null>(null)
   // Previews aren't selectable objects, so Delete had nothing to grab —
   // this is what "delete" means when only previews are on the board.
@@ -1703,6 +1757,123 @@ export default function App() {
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
   }, [setView])
+
+  // ---------- touch navigation: two-finger pan + pinch zoom ----------
+  //
+  // The wheel handler above covers a trackpad pinch, which arrives as
+  // ctrl+wheel. A TOUCHSCREEN pinch does not: iOS Safari sends pointer events
+  // and zooms the page itself, so on an iPad the handler above never fires
+  // and the canvas had no zoom at all. This is that missing gesture.
+  //
+  // Panning moves scrollLeft/scrollTop directly rather than leaning on native
+  // scrolling, because the canvas sets touch-action:none to keep one-finger
+  // strokes from scrolling the board out from under the Pencil. Having turned
+  // native panning off, we owe the user a replacement.
+  const touchRef = useRef(new TouchTracker())
+  // Set below, once the canvas drag handlers exist. The gesture layer calls
+  // it when a second finger turns a stroke into a pinch.
+  const cancelDragRef = useRef<(() => void) | null>(null)
+  const penSeenRef = useRef(false)
+  // null = decide automatically: a finger draws until the app sees a Pencil,
+  // after which fingers navigate and the Pencil draws. Explicit true/false is
+  // the user overriding that from the View menu.
+  const [fingerDraw, setFingerDraw] = useState<boolean | null>(() => {
+    const v = safeStorage.getItem(FINGER_DRAW_KEY)
+    return v === 'on' ? true : v === 'off' ? false : null
+  })
+  const fingerDrawRef = useRef(fingerDraw)
+  useEffect(() => { fingerDrawRef.current = fingerDraw }, [fingerDraw])
+  /** Should this touch contact navigate instead of draw? */
+  const touchNavigates = useCallback(() => {
+    if (touchRef.current.navigating) return true // two fingers always navigate
+    return !(fingerDrawRef.current ?? !penSeenRef.current)
+  }, [])
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const tracker = touchRef.current
+    // Anchors for the gesture in flight: where the fingers started, and what
+    // the view looked like then. Zoom is applied about the mm point under the
+    // centroid so the design stays pinned to the fingers.
+    let start: { spread: number; cx: number; cy: number; zoom: number; scrollLeft: number; scrollTop: number } | null = null
+
+    const beginIfPinching = () => {
+      const pin = tracker.pinch()
+      if (!pin) { start = null; return }
+      start = { spread: pin.spread, cx: pin.cx, cy: pin.cy, zoom: zoomRef.current, scrollLeft: el.scrollLeft, scrollTop: el.scrollTop }
+    }
+
+    // One-finger panning, used when a finger is NOT the drawing tool. The SVG
+    // sets touch-action:none to protect strokes from native scrolling, which
+    // also turns off the browser's own one-finger pan — so we owe the user a
+    // replacement, done by moving the scroll offsets directly.
+    let solo: { x: number; y: number; scrollLeft: number; scrollTop: number } | null = null
+
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === 'pen') { penSeenRef.current = true; return }
+      if (e.pointerType !== 'touch') return
+      tracker.down(e.pointerId, e.clientX, e.clientY)
+      // A second finger landing mid-stroke converts the gesture to a
+      // navigation. Drop whatever the first finger was drawing so a pinch
+      // never leaves a half-made path behind.
+      if (tracker.navigating) { cancelDragRef.current?.(); beginIfPinching(); solo = null; return }
+      solo = touchNavigates() ? { x: e.clientX, y: e.clientY, scrollLeft: el.scrollLeft, scrollTop: el.scrollTop } : null
+    }
+
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      if (!tracker.move(e.pointerId, e.clientX, e.clientY)) return
+      if (!tracker.navigating) {
+        if (!solo) return
+        // Drag the board with the finger: content follows the fingertip, so
+        // the scroll offset moves the opposite way.
+        el.scrollLeft = solo.scrollLeft - (e.clientX - solo.x)
+        el.scrollTop = solo.scrollTop - (e.clientY - solo.y)
+        return
+      }
+      const pin = tracker.pinch()
+      if (!pin) return
+      if (!start) { beginIfPinching(); return }
+      e.preventDefault()
+      const wr = el.getBoundingClientRect()
+      const bar = barRef.current?.offsetHeight ?? 36
+      const factor = pinchZoomFactor(start.spread, pin.spread)
+      const z1 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, start.zoom * factor))
+      // The mm point that was under the centroid when the pinch began, from
+      // the scroll offsets of that moment — reading them live would chase the
+      // scroll this very gesture is about to set.
+      const atMm = {
+        x: (start.cx - wr.left + start.scrollLeft) / start.zoom,
+        y: (start.cy - wr.top - bar + start.scrollTop) / start.zoom,
+      }
+      // Hold it under the centroid WHERE THE FINGERS ARE NOW, which is what
+      // makes a two-finger drag pan and a spread zoom in one motion.
+      setView(z1, atMm, { x: pin.cx - wr.left, y: pin.cy - wr.top - bar })
+    }
+
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      tracker.up(e.pointerId)
+      solo = null
+      // Dropping to one finger re-anchors rather than ending the gesture, so
+      // lifting one of two fingers does not jump the view.
+      if (tracker.navigating) beginIfPinching()
+      else start = null
+    }
+
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointermove', onMove, { passive: false })
+    el.addEventListener('pointerup', onUp)
+    el.addEventListener('pointercancel', onUp)
+    return () => {
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointercancel', onUp)
+      tracker.clear()
+    }
+  }, [setView, touchNavigates])
   // Opening the app fits the saved design, or the whole sheet if empty.
   // There is deliberately NO auto-fit when the board goes from empty to
   // non-empty: it used to zoom to the first thing placed, and a single hand-
@@ -1801,7 +1972,25 @@ export default function App() {
   // 0.5 mm slop was under a pixel when zoomed out to see the whole sheet,
   // where an SS10 hole is a 5 px target — selecting anything was luck.
   // Picks the NEAREST stone inside the slop, not the first one found.
+  //
+  // Scaled by what is actually touching the glass, not by what KIND OF
+  // DEVICE this is: on one iPad a Pencil wants the mouse's 7 px and a
+  // fingertip wants three times that. Read through slopPx()/handlePx(), never
+  // the raw constant. A ref, so changing hands mid-session costs no re-render
+  // and no callback is invalidated.
   const HIT_SLOP_PX = 7
+  const inputKind = useRef<PointerKind>('mouse')
+  const slopPx = useCallback(() => HIT_SLOP_PX * slopScale[inputKind.current], [])
+  // Handle SIZE is drawn, so unlike slop it cannot come from a ref — a ref
+  // changing would never repaint it. Mirrored into state, and only when the
+  // drawn size would actually differ, so picking up the Pencil after using
+  // the mouse costs nothing while the first fingertip does repaint.
+  const [drawKind, setDrawKind] = useState<PointerKind>('mouse')
+  const noteInputKind = useCallback((e: { pointerType?: string }) => {
+    const k = kindOf(e)
+    inputKind.current = k
+    setDrawKind((prev) => (handleScale[prev] === handleScale[k] ? prev : k))
+  }, [])
   const pickStone = useCallback(
     (p: Pt, slopMm: number) => {
       let best = -1
@@ -1823,7 +2012,10 @@ export default function App() {
   // changes. Corner handles keep the proportions, edge handles stretch one
   // axis.
   type Box = { minX: number; minY: number; maxX: number; maxY: number }
-  const HANDLE_PX = 9
+  // Drawn size of the resize/rotate handles. Doubled for touch: 9 px is a
+  // good mouse target and a hopeless finger one, and because the handle is
+  // DRAWN from this too, the thing you grab stays the thing you see.
+  const HANDLE_PX = 9 * handleScale[drawKind]
   const handlePos = (b: Box, h: Handle): Pt => ({
     x: h.includes('w') ? b.minX : h.includes('e') ? b.maxX : (b.minX + b.maxX) / 2,
     y: h.includes('n') ? b.minY : h.includes('s') ? b.maxY : (b.minY + b.maxY) / 2,
@@ -1863,8 +2055,7 @@ export default function App() {
       }
       return null
     },
-    [selBox, tool, zoom],
-  )
+    [selBox, tool, zoom, HANDLE_PX])
   const resizeRef = useRef<{ el: number; handle: Handle; box: Box; sx0: number; sy0: number; fx: number; fy: number; timer: number | null } | null>(null)
   const [resizeBox, setResizeBox] = useState<Box | null>(null)
 
@@ -1911,8 +2102,7 @@ export default function App() {
       }
       return null
     },
-    [vecSelBox, tool, zoom],
-  )
+    [vecSelBox, tool, zoom, HANDLE_PX])
   const vecResize = useRef<{ handle: Handle; box: Box; orig: VecItem[]; moved: boolean } | null>(null)
 
   // ---------- rotation ----------
@@ -2045,7 +2235,7 @@ export default function App() {
     if (vecSelBox) { const q = rotHandlePos(vecSelBox); if (Math.hypot(p.x - q.x, p.y - q.y) <= r) return { kind: 'vec', box: vecSelBox } }
     if (selBox) { const q = rotHandlePos(selBox); if (Math.hypot(p.x - q.x, p.y - q.y) <= r) return { kind: 'stones', box: selBox } }
     return null
-  }, [tool, zoom, vecSelBox, selBox, rotHandlePos])
+  }, [tool, zoom, vecSelBox, selBox, rotHandlePos, HANDLE_PX])
   // Re-stone element `el` at recipe scale (sx, sy) and place the result so the
   // side(s) opposite `handle` stay where `box` had them.
   const regenElement = useCallback(
@@ -2562,7 +2752,64 @@ export default function App() {
     () => (tool === 'pen' && penPts.length > 1 ? stonesAlongPath(flattenPath(penPath(penPts, false)), false) : []),
     [tool, penPts, stonesAlongPath, penPath],
   )
-  const finishPen = useCallback((close: boolean) => {
+
+  // ---------- draw tool: freehand stroke, stones bead along it ----------
+  //
+  // The pen tool above is Illustrator's pen: click anchors, drag handles. This
+  // is Illustrator's PENCIL — put the stylus down, draw the shape, lift. It is
+  // the tool an Apple Pencil exists for, and it produces exactly the same
+  // thing the pen does (a Bézier path in `vectors`, holes from
+  // stonesAlongPath), so everything downstream — node editing, the spacing
+  // and hole-size rules, cut ordering, export — is untouched and already
+  // correct. Nothing about stone placement is reimplemented here.
+  const strokeRef = useRef<Pt[] | null>(null)
+  const [stroke, setStroke] = useState<Pt[] | null>(null)
+  // Sampling floor in mm, so it stays a real distance at every zoom. Points
+  // closer than this are sensor jitter, not intent.
+  const STROKE_MIN_MM = 0.25
+  const strokePush = useCallback((p: Pt) => {
+    const cur = strokeRef.current
+    if (!cur) return
+    const last = cur[cur.length - 1]
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < STROKE_MIN_MM) return
+    cur.push(p)
+    setStroke([...cur])
+  }, [])
+  /**
+   * Turn the finished stroke into a path and hand it to finishPen.
+   *
+   * Simplified at a tolerance tied to the STONE PITCH rather than a fixed
+   * number: detail finer than the gap between two holes cannot survive being
+   * beaded anyway, so keeping it would only buy a wobbly path and anchors no
+   * one can edit.
+   */
+  const finishStroke = useCallback(() => {
+    const raw = strokeRef.current
+    strokeRef.current = null
+    setStroke(null)
+    if (!raw || raw.length < 2) return
+    const hole = sizes[curSize]?.holeMm ?? 3
+    const pitch = hole + hardGapOf(gap)
+    const simplified = simplifyPath(raw, pitch * 0.18)
+    // Ending near where it started reads as a closed shape — the usual
+    // intent when drawing a loop by hand, and nobody lands within a third of
+    // a pitch of their start by accident.
+    const a = simplified[0]
+    const b = simplified[simplified.length - 1]
+    const close = simplified.length > 3 && Math.hypot(b.x - a.x, b.y - a.y) < Math.max(pitch, 2.5)
+    const anchors = (close ? simplified.slice(0, -1) : simplified).map(anchorAt)
+    if (anchors.length < 2) return
+    penPtsRef.current = anchors
+    setPenPts(anchors)
+    finishPenRef.current(close, true)
+  }, [sizes, curSize, gap])
+  // Abandoning the drawing tool mid-stroke must not leave the ghost behind.
+  useEffect(() => { if (tool !== 'draw') { strokeRef.current = null; setStroke(null) } }, [tool])
+  const strokePreview = useMemo(
+    () => (stroke && stroke.length > 1 ? stonesAlongPath(stroke, false) : []),
+    [stroke, stonesAlongPath],
+  )
+  const finishPen = useCallback((close: boolean, forceSmooth = false) => {
     const raw = penPtsRef.current
     const pts: BezAnchor[] = []
     for (const q of raw) {
@@ -2575,7 +2822,9 @@ export default function App() {
     if (pts.length < 2) { setStatus('Pen needs at least two points — click along the line you want, then Enter'); return }
     pushUndo(stonesRef.current)
     const parts: string[] = []
-    const path = penPath(pts, close)
+    // Freehand always smooths: the stroke IS a curve, so honouring a
+    // 'straight segments' pen mode would turn it into a polygon.
+    const path = forceSmooth ? smoothThroughPts(pts, close) : penPath(pts, close)
     const shaped = flattenPath(path) // closed: ends on a copy of the first point
     if (penOut !== 'line') {
       const placed = stonesAlongPath(close ? shaped.slice(0, -1) : shaped, close)
@@ -2601,7 +2850,11 @@ export default function App() {
       }])
       parts.push('1 cut line')
     }
-    setStatus(`Pen: ${parts.join(' + ')} along the ${close ? 'closed' : 'open'} ${penMode === 'straight' ? 'path' : 'curve'} — keep clicking for another, N edits its handles, V to select`)
+    // forceSmooth means the freehand Draw tool committed this, not the pen —
+    // saying "Pen:" after a stylus stroke read as the wrong tool being live.
+    setStatus(forceSmooth
+      ? `Draw: ${parts.join(' + ')} along the ${close ? 'closed' : 'open'} stroke — keep drawing for another, N edits its handles, V to select`
+      : `Pen: ${parts.join(' + ')} along the ${close ? 'closed' : 'open'} ${penMode === 'straight' ? 'path' : 'curve'} — keep clicking for another, N edits its handles, V to select`)
   }, [penOut, penMode, penPath, stonesAlongPath, curSize, activeLayerId, pushUndo, nextEl])
   // Leaving the pen with a path in progress FINISHES it. Switching tools used
   // to throw the unfinished path away — press N to edit the curve you just
@@ -2663,8 +2916,21 @@ export default function App() {
   }, [vectors, selVecs, stonesAlongPath, curSize, activeLayerId, pushUndo, nextEl, contoursToStones, stones.length, addGenerated, previewOffX])
 
   const onCanvasDown = useCallback(
-    (e: React.MouseEvent) => {
+    (e: React.PointerEvent) => {
+      // button 0 is the left mouse button AND the only button a pen tip or a
+      // fingertip ever reports, so this still admits every touch and stylus
+      // contact while keeping right/middle clicks out.
       if (e.button !== 0) return
+      noteInputKind(e)
+      // Fingers navigate rather than draw whenever the gesture layer has
+      // claimed them (two down, or one with finger-drawing off). It owns
+      // pan/zoom; letting the drawing path also see those contacts is what
+      // makes a canvas place a stray stone every time you pinch.
+      if (kindOf(e) === 'touch' && touchNavigates()) return
+      // Keep receiving moves after the pointer leaves the SVG — without
+      // capture, dragging a stone past the edge of the board silently drops
+      // the drag, and on touch the browser can retarget mid-stroke.
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* capture is best-effort */ }
       e.preventDefault() // no text selection / native drag while moving stones
       // preventDefault also suppresses the browser's native focus transfer,
       // so a sidebar field could KEEP keyboard focus after a canvas click —
@@ -2673,9 +2939,14 @@ export default function App() {
       const ae = document.activeElement as HTMLElement | null
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) ae.blur()
       const p = toMm(e)
+      if (tool === 'draw') {
+        strokeRef.current = [p]
+        setStroke([p])
+        return
+      }
       if (tool === 'pen') {
         const first = penPtsRef.current[0]
-        if (first && penPtsRef.current.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < Math.max(2, 8 / zoom)) {
+        if (first && penPtsRef.current.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < Math.max(2, (8 * slopScale[inputKind.current]) / zoom)) {
           finishPen(true) // clicking back on the start closes the loop
           return
         }
@@ -2687,7 +2958,7 @@ export default function App() {
         return
       }
       if (tool === 'node') {
-        const slopN = Math.max(0.5, 8 / zoom)
+        const slopN = Math.max(0.5, (8 * slopScale[inputKind.current]) / zoom)
         if (nodeVec?.bez) {
           const v = nodeVec
           const bz: BezPath[] = nodeVec.bez
@@ -2759,7 +3030,7 @@ export default function App() {
         if (svgRef.current) svgRef.current.style.cursor = handleCursor(vHandle)
         return
       }
-      const slop = tool === 'add' ? 0 : Math.max(0.5, HIT_SLOP_PX / zoom)
+      const slop = tool === 'add' ? 0 : Math.max(0.5, slopPx() / zoom)
       const hit = pickStone(p, slop)
       if (tool === 'add') {
         if (hit === -1) {
@@ -2904,8 +3175,7 @@ export default function App() {
       drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones }
       if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
     },
-    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY],
-  )
+    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, slopPx, touchNavigates, noteInputKind])
   const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[] } | null>(null)
 
 
@@ -2916,6 +3186,9 @@ export default function App() {
   const processCanvasMove = useCallback(
     (e: { clientX: number; clientY: number; altKey: boolean; shiftKey: boolean }) => {
       ;(window as unknown as Record<string, unknown>).__mvDbg = ((window as unknown as Record<string, number>).__mvDbg ?? 0) + 1
+      // A stroke in progress owns the pointer outright — checked before every
+      // other drag so nothing else can claim the move mid-stroke.
+      if (strokeRef.current) { strokePush(toMm(e)); return }
       const pd = previewDragRef.current
       if (pd) {
         const p = toMm(e)
@@ -3073,7 +3346,7 @@ export default function App() {
           const p = toMm(e)
           const rotH = hitRotateHandle(p)
           const h = rotH ? null : hitHandle(p) ?? hitVecHandle(p)
-          const over = !rotH && !h && (pickStone(p, Math.max(0.5, HIT_SLOP_PX / zoom)) >= 0 || pickElementArea(p) != null)
+          const over = !rotH && !h && (pickStone(p, Math.max(0.5, slopPx() / zoom)) >= 0 || pickElementArea(p) != null)
           svgRef.current.style.cursor = rotH ? 'grab' : h ? handleCursor(h) : over ? 'grab' : ''
         }
         return
@@ -3100,20 +3373,39 @@ export default function App() {
       const { dx: sdx, dy: sdy } = applySnap(dx, dy, e.altKey)
       setStones(orig.map((s, i) => (selection.has(i) ? { ...s, x: s.x + sdx, y: s.y + sdy } : s)))
     },
-    [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, applySnap],
-  )
+    [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, applySnap, strokePush, slopPx])
   const moveEvtRef = useRef<{ clientX: number; clientY: number; altKey: boolean; shiftKey: boolean } | null>(null)
   const moveRafRef = useRef<number | null>(null)
-  const onCanvasMove = useCallback((e: React.MouseEvent) => {
+  const onCanvasMove = useCallback((e: React.PointerEvent) => {
+    if (kindOf(e) === 'touch' && touchNavigates()) return
+    // A freehand stroke skips the rAF throttle below and takes every sample.
+    //
+    // An Apple Pencil reports at up to 240 Hz but the browser only DELIVERS
+    // pointermove once per frame, holding the rest; getCoalescedEvents() hands
+    // back the ones it withheld. Throttling to a frame and reading only the
+    // newest position would discard three of every four samples, and fast
+    // strokes would come out visibly faceted — exactly where a stylus should
+    // be at its best. Simplification later decides what detail to keep; it
+    // can only choose from what we captured.
+    if (strokeRef.current) {
+      const native = e.nativeEvent
+      const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : []
+      if (coalesced.length) for (const c of coalesced) strokePush(toMm(c))
+      else strokePush(toMm(e))
+      return
+    }
     moveEvtRef.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey }
     if (moveRafRef.current != null) return
     moveRafRef.current = requestAnimationFrame(() => {
       moveRafRef.current = null
       if (moveEvtRef.current) processCanvasMove(moveEvtRef.current)
     })
-  }, [processCanvasMove])
+  }, [processCanvasMove, strokePush, toMm, touchNavigates])
 
   const onCanvasUp = useCallback(() => {
+    // Lifting the stylus commits the stroke. Before the teardown below, so
+    // finishStroke still sees it.
+    if (strokeRef.current) { finishStroke(); return }
     previewDragRef.current = null
     penDragRef.current = null
     const nd = nodeDrag.current
@@ -3159,15 +3451,53 @@ export default function App() {
       }
     }
     setMarquee(null)
-  }, [stones, vectors, regenElement, layerOpen])
+  }, [stones, vectors, regenElement, layerOpen, finishStroke])
+
+  /**
+   * Abandon whatever drag is in flight WITHOUT committing it.
+   *
+   * onCanvasUp finishes a gesture: it commits resizes, resolves the marquee,
+   * renormalises moved vectors. This is the other ending — a second finger
+   * landed and the stroke became a pinch, so the half-made thing has to go.
+   * Clears the same refs while deliberately skipping every commit.
+   */
+  const cancelCanvasDrag = useCallback(() => {
+    strokeRef.current = null
+    setStroke(null)
+    previewDragRef.current = null
+    penDragRef.current = null
+    nodeDrag.current = null
+    drag.current = null
+    vecDrag.current = null
+    vecResize.current = null
+    rotRef.current = null
+    marqueeRef.current = null
+    snapRef.current = null
+    const rz = resizeRef.current
+    resizeRef.current = null
+    if (rz?.timer != null) window.clearTimeout(rz.timer) // pending regen would fire after the cancel
+    if (svgRef.current) svgRef.current.style.cursor = ''
+    setMarquee(null)
+    setResizeBox(null)
+    setSnapLines((prev) => (prev.x != null || prev.y != null ? {} : prev))
+  }, [])
+  useEffect(() => { cancelDragRef.current = cancelCanvasDrag }, [cancelCanvasDrag])
 
   // A drag released over the sidebar or outside the window still ends.
   // Leaving the SVG used to cancel it mid-move; now the move continues until
   // the button comes up, wherever that is.
+  //
+  // pointerup, not mouseup: a pen or a fingertip never raises a mouse event,
+  // so under mouseup this safety net existed for the mouse alone and a stylus
+  // drag ended outside the SVG stayed stuck down.
   useEffect(() => {
     const up = () => { if (drag.current || marqueeRef.current || resizeRef.current || vecDrag.current || nodeDrag.current) onCanvasUp() }
-    window.addEventListener('mouseup', up)
-    return () => window.removeEventListener('mouseup', up)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => {
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
   }, [onCanvasUp])
 
   // double-click a stone: select every stone chained to it — outline and fill
@@ -3181,7 +3511,7 @@ export default function App() {
         const v = nodeVec
         if (!v?.bez) return
         const bz = v.bez
-        const slopN = Math.max(0.5, 8 / zoom)
+        const slopN = Math.max(0.5, (8 * slopScale[inputKind.current]) / zoom)
         const commit = (bez: BezPath[]) => {
           pushUndo(stonesRef.current)
           setVectors((prev) => prev.map((vv) => (vv.id === v.id ? renormalizeVec({ ...vv, bez, base: bezToBase(bez) }) : vv)))
@@ -3216,7 +3546,7 @@ export default function App() {
         setStatus('Anchor added — drag it or its handles, Delete removes it')
         return
       }
-      const start = pickStone(p, Math.max(0.5, HIT_SLOP_PX / zoom))
+      const start = pickStone(p, Math.max(0.5, slopPx() / zoom))
       if (start < 0) return
       // element-tagged designs select as a unit — free-moving layers
       if (stones[start].el != null) {
@@ -3246,8 +3576,7 @@ export default function App() {
       setSelection(inSet)
       setStatus(`Selected design: ${inSet.size} stones — Del removes it`)
     },
-    [toMm, stones, holeOf, gap, pickStone, zoom, tool, nodeVec, pushUndo, finishPen],
-  )
+    [toMm, stones, holeOf, gap, pickStone, zoom, tool, nodeVec, pushUndo, finishPen, slopPx])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -3324,6 +3653,7 @@ export default function App() {
       if (!e.metaKey && !e.ctrlKey && (e.key === 'n' || e.key === 'N')) switchTool('node')
       if (!e.metaKey && !e.ctrlKey && (e.key === 'a' || e.key === 'A')) switchTool('add')
       if (!e.metaKey && !e.ctrlKey && (e.key === 'p' || e.key === 'P')) setTool('pen')
+      if (!e.metaKey && !e.ctrlKey && (e.key === 'd' || e.key === 'D')) switchTool('draw')
       // Pen shape straight from the keyboard: B = Bézier (curves with
       // handles), S = smooth curve through clicks, L = straight lines. Each
       // also picks up the pen, so B alone is "draw curves now". A path in
@@ -3334,7 +3664,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection, stones, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews])
+  }, [selection, stones, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews, slopPx])
 
   // ---------- material presets ----------
   const preset = presets[presetIdx] ?? presets[0]
@@ -3736,14 +4066,12 @@ export default function App() {
     }
   }, [mockupOpen, garmentColor, chestIn, dropIn, stones, sizes, colorOfStone, vectors, mkMode, mkStyle, mkSpan, mkOff, mkImgTick])
   const downloadMockup = useCallback(() => {
+    // toBlob is a callback, so the share sheet on iPadOS is reached from
+    // inside Safari's transient-activation window rather than directly from
+    // the tap. Encoding a mockup is milliseconds, so it lands well inside the
+    // ~5s budget — but that is why nothing slow may be added in front of it.
     mockupCanvasRef.current?.toBlob((b) => {
-      if (!b) return
-      const url = URL.createObjectURL(b)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'stonecut-mockup.png'
-      a.click()
-      URL.revokeObjectURL(url)
+      if (b) void saveFile('stonecut-mockup.png', b, 'image/png')
     })
   }, [])
 
@@ -4333,13 +4661,14 @@ export default function App() {
     try {
       const traced = await imageToCutContours(imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework)
       if (!traced.length) { setStatus('Nothing traced — move the Threshold slider or try Invert'); return }
-      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''))
+      // land the trace ON the artwork it was traced from, not in the corner
+      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn ? { x: refBox.x, y: refBox.y } : undefined)
       if (!r) return
       setStatus(`Traced ${r.lines} cut line${r.lines === 1 ? '' : 's'} · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm — the Nodes tool cleans up any rough spots`)
     } catch (e) {
       setStatus(`Trace failed: ${e instanceof Error ? e.message : e}`)
     }
-  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector])
+  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox])
 
   const shapeAsCutLines = useCallback(() => {
     const { contours } = shapeToContours(shapeKind, shapeW, shapeH)
@@ -4633,9 +4962,12 @@ export default function App() {
   // offers the edit actions that make sense for it.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; kind: 'vec' | 'stones' | 'empty' } | null>(null)
   const onCanvasContext = useCallback((e: React.MouseEvent) => {
+    // No right-click on a touchscreen, so everything reachable here must also
+    // be reachable from the toolbar or a long-press elsewhere.
+
     e.preventDefault()
     const p = toMm(e)
-    const slop = Math.max(0.5, HIT_SLOP_PX / zoom)
+    const slop = Math.max(0.5, slopPx() / zoom)
     const hit = pickStone(p, slop)
     if (hit !== -1) {
       if (!selection.has(hit)) {
@@ -4658,7 +4990,7 @@ export default function App() {
       return
     }
     setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'empty' })
-  }, [toMm, zoom, pickStone, selection, stones, stonesOfEl, vectors, selVecs])
+  }, [toMm, zoom, pickStone, selection, stones, stonesOfEl, vectors, selVecs, slopPx])
   useEffect(() => {
     if (!ctxMenu) return
     const close = () => setCtxMenu(null)
@@ -4952,6 +5284,26 @@ export default function App() {
   // undo/redo live up next to pushUndo now
   const hasSel = selection.size > 0
   const hasStones = stones.length > 0
+
+  // The Edit section's standing wall of per-tool instructions. It hangs off
+  // the section header as a tooltip: the one-line version is already in the
+  // options bar over the board, and the long form was burying the controls.
+  const toolName = tool === 'select' ? 'Select / move' : tool === 'add' ? 'Add / erase' : tool === 'node' ? 'Nodes' : tool === 'draw' ? 'Draw' : 'Pen'
+  const toolHelp = tool === 'select'
+    ? 'Click a hole to select it, drag to move. Shift-click adds to the selection, drag on empty board boxes a group. Double-click a design to grab all of it: drag its handles to resize (holes stay the same size, the count changes). Arrow keys nudge 0.5 mm (Shift: 5 mm), Delete removes.'
+    : tool === 'add'
+      ? 'Click empty board to add a hole; clicking an existing hole ERASES it. Switch to Select / move to drag holes.'
+      : tool === 'node'
+        ? 'Click a cut-line object to edit its curve: drag an anchor to move it, drag a handle to bend the curve (Alt-drag moves one handle on its own), double-click an anchor to switch it between corner and smooth, double-click a segment to add an anchor, shift-click selects several, Delete removes the selected anchors. Diamonds are smooth anchors, squares are corners. Works on cut-line objects (pen paths, imported SVGs, shapes, text cut lines), not on stones.'
+        : tool === 'draw'
+          ? 'Drag with a stylus, finger or mouse and stones bead along the stroke at the active layer\u2019s stone size and the Stones panel\u2019s spacing. Release to place them; the stroke is smoothed into a curve, so press N afterwards to adjust it.'
+          : 'Click along the line you want \u2014 stones bead along it at the active layer\u2019s stone size and the Stones panel\u2019s spacing. Enter or double-click finishes, clicking the first point closes the loop, Backspace removes the last point, Esc cancels. Press V or Esc (with nothing drawn) to leave the pen.'
+  const penHelp = penMode === 'bezier'
+    ? 'B\u00e9zier: click to place a corner; press and drag to place a smooth anchor and pull its handles out, like Illustrator\u2019s pen. Click the first anchor to close. Press N afterwards to edit anchors and handles.'
+    : penMode === 'curve'
+      ? 'Smooth curve: click along the curve you want; it bends through every point. Click the first point to close a smooth loop. Press N afterwards to adjust the handles.'
+      : 'Straight: corners at every click. Switch Pen shape (in the bar above the board) to B\u00e9zier to draw with handles, or Smooth curve for a curve through your clicks.'
+  const editTip = `${toolName} — tools are on the icon rail beside the board (V, A, N, P, D). ${toolHelp}${tool === 'pen' ? ` ${penHelp}` : ''}`
   const sectionItems = ['Layers', 'Text', 'Stones', 'Fill', 'Shapes', 'Templates', 'Image', 'Vector cut', 'Align & Pathfinder', 'Edit', 'Production', 'Material', 'Cut']
   const menus: Menu[] = [
     { label: 'File', items: [
@@ -4982,18 +5334,22 @@ export default function App() {
           const { productionPackage } = await import('./production-package')
           const complete = frameOn ? withWeedingFrame(job, job, frameMm) : job
           const archive = await productionPackage(complete, designJson(), fileName ?? 'StoneCut design', colorOfStone)
-          const url = URL.createObjectURL(new Blob([archive as BlobPart], { type: 'application/zip' }))
-          const link = document.createElement('a'); link.href = url; link.download = 'stonecut-production.zip'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
-          setStatus('Production package downloaded — whole design, per-color templates, preview, counts and guides')
+          const out = await saveFile('stonecut-production.zip', new Blob([archive as BlobPart], { type: 'application/zip' }))
+          if (out === 'needs-gesture') { setPendingSave(pendingSaveName()); setStatus('Production package is ready — tap Share file to save it') }
+          else if (out !== 'cancelled') setStatus('Production package saved — whole design, per-color templates, preview, counts and guides')
         } catch (e) { setStatus(`Package failed: ${e instanceof Error ? e.message : e}`) }
       })() } },
+      { label: 'Download backup', onClick: () => download(`stonecut-backup${DESIGN_EXT}`, designJson(), 'application/json') },
       { label: 'Print work order…', onClick: printWorkOrder, disabled: !hasStones && !vectors.length },
       { label: 'Print 1:1 placement guide…', onClick: printPlacementGuide, disabled: !hasStones && !vectors.length },
       'sep',
       { label: publishing ? 'Publishing to TShirt Brothers…' : '💎 Publish to TShirt Brothers…', onClick: () => { void publishToShop() }, disabled: !hasStones || publishing },
       { label: 'TSB publish key…', onClick: editPublishKey },
       'sep',
-      { label: sending ? 'Sending to Graphtec…' : '⚡ Cut on Graphtec', onClick: () => { void doSend() }, disabled: !cutCount || cutBlocked || sending },
+      // Omitted entirely without WebUSB (every iOS browser, and the iPad
+      // companion): a disabled "Cut on Graphtec" reads as a broken app rather
+      // than a platform that cannot host it. Export is the route out there.
+      ...(cutterReachable ? [{ label: sending ? 'Sending to Graphtec…' : '⚡ Cut on Graphtec', onClick: () => { void doSend() }, disabled: !cutCount || cutBlocked || sending }] : []),
     ] },
     { label: 'Edit', items: [
       { label: 'Undo', shortcut: '⌘Z', onClick: undo },
@@ -5081,12 +5437,25 @@ export default function App() {
       { label: 'Actual size', shortcut: '1:1', onClick: () => zoomAbout(PX_PER_MM_100) },
       'sep',
       { label: 'Snap to objects & board (Alt drags free)', checked: snapOn, onClick: () => setSnapOn((o) => !o) },
+      // Touch-only, and the one genuinely ambiguous gesture on a tablet: a
+      // single finger could reasonably draw or pan. Two fingers always
+      // navigate and a Pencil always draws, so this decides nothing else.
+      ...(coarsePointer() ? [{
+        label: 'One finger draws (off: one finger pans)',
+        checked: fingerDraw ?? !penSeenRef.current,
+        onClick: () => setFingerDraw((prev) => {
+          const next = !(prev ?? !penSeenRef.current)
+          safeStorage.setItem(FINGER_DRAW_KEY, next ? 'on' : 'off')
+          return next
+        }),
+      }] : []),
       { label: 'Sparkle simulation — stones as gems', checked: simView, onClick: () => setSimView((o) => !o) },
       { label: 'Garment mockup…', disabled: !hasStones && !vectors.length, onClick: () => setMockupOpen(true) },
       'sep',
       { label: 'Select / move tool', shortcut: 'V', checked: tool === 'select', onClick: () => switchTool('select') },
       { label: 'Add / erase tool', shortcut: 'A', checked: tool === 'add', onClick: () => switchTool('add') },
       { label: 'Node tool — edit path points', shortcut: 'N', checked: tool === 'node', onClick: () => switchTool('node') },
+      { label: 'Draw tool — freehand, stones along the stroke', shortcut: 'D', checked: tool === 'draw', onClick: () => switchTool('draw') },
       { label: 'Pen tool — stones along a drawn path', shortcut: 'P', checked: tool === 'pen', onClick: () => setTool('pen') },
       { label: 'Pen: Bézier curves', shortcut: 'B', checked: tool === 'pen' && penMode === 'bezier', onClick: () => { setPenMode('bezier'); setTool('pen') } },
       { label: 'Pen: smooth curve through clicks', shortcut: 'S', checked: tool === 'pen' && penMode === 'curve', onClick: () => { setPenMode('curve'); setTool('pen') } },
@@ -5103,8 +5472,28 @@ export default function App() {
 
   return (
     <div className={`app${panelOpen ? ' panel-open' : ''}`} data-workspace={workspace}>
-      <MenuBar brand="StoneCut" menus={menus} />
-      <div className="recovery-strip" role="status">{recoveryStatus}{release && ` · build ${release}`} <button onClick={() => download(`stonecut-backup${DESIGN_EXT}`, designJson(), 'application/json')}>Download backup</button></div>
+      <MenuBar
+        brand="StoneCut"
+        menus={menus}
+        right={<>
+          <button className="panel-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen((v) => !v)}>Tools</button>
+          <div className="wsw" role="group" aria-label="Workspace">
+            {['all', 'design', 'prepare', 'produce'].map((mode) => (
+              <button
+                key={mode}
+                className={workspace === mode ? 'active' : ''}
+                aria-pressed={workspace === mode}
+                onClick={() => { setWorkspace(mode); setPanelOpen(true) }}
+              >
+                {mode === 'all' ? 'All tools' : mode[0].toUpperCase() + mode.slice(1)}
+              </button>
+            ))}
+          </div>
+          <span className="recovery-dot" role="status" title={`${recoveryStatus}${release ? ` · build ${release}` : ''} — File → Download backup saves a copy`}>
+            {recoveryStatus.startsWith('Recovery saved') ? recoveryStatus.replace('Recovery saved', 'Saved') : recoveryStatus}
+          </span>
+        </>}
+      />
       {historyOpen && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="Project versions" style={{maxWidth:620,maxHeight:'90vh',overflowY:'auto'}}>
         <h3>Project versions on this computer</h3>
         <input aria-label="Search saved projects" placeholder="Search projects" value={historySearch} onChange={(e)=>setHistorySearch(e.target.value)} />
@@ -5268,14 +5657,26 @@ export default function App() {
           <button onClick={() => setShowShortcuts(false)}>Close</button>
         </div>
       )}
-      <nav className="workspace-bar" aria-label="Workspace">
-        <button className="panel-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen((v) => !v)}>Tools</button>
-        {['all', 'design', 'prepare', 'produce'].map((mode) => <button key={mode} className={workspace === mode ? 'active' : ''} aria-pressed={workspace === mode} onClick={() => { setWorkspace(mode); setPanelOpen(true) }}>{mode === 'all' ? 'All tools' : mode[0].toUpperCase() + mode.slice(1)}</button>)}
-        <span>{selectionCut ? 'Cut: selected objects' : `Cut: ${cutLayer === 'all' ? 'whole design' : cutLayer}`} · dimensions shown in inches and mm</span>
-      </nav>
       <div className="app-body">
       <aside className="panel" style={{ width: panelW, minWidth: panelW }}>
         <div className="statusbar">
+          {/* iPadOS only: the share sheet needs a tap of its own. See
+              save-target.ts — the file is already packed and waiting. */}
+          {pendingSave && (
+            <div className="pending-bar">
+              <b className="pending">{pendingSave} is ready to save</b>
+              <div className="toolrow" style={{ gap: 6, marginTop: 4 }}>
+                <button className="primary urgent" onClick={() => { void (async () => {
+                  const out = await flushPendingSave()
+                  setPendingSave(null)
+                  if (out === 'shared' || out === 'downloaded') setStatus(`Saved ${pendingSave}`)
+                })() }}>
+                  Share file
+                </button>
+                <button onClick={() => { clearPendingSave(); setPendingSave(null) }}>Discard</button>
+              </div>
+            </div>
+          )}
           {pending > 0 && (
             <div className="pending-bar">
               <b className="pending">{pending} stone{pending === 1 ? '' : 's'} previewed — not added yet</b>
@@ -5302,11 +5703,11 @@ export default function App() {
         </div>
 
 
-        <Section title="Layers" defaultOpen>
-          <p className="hint">
-            Each layer has its own stone size, fill stone and colors, so one project can mix SS10 lettering with an SS16 border.
-            New text, shapes, images and cut lines go on the highlighted layer. Click a layer to work on it — clicking an object on the board jumps to its layer.
-          </p>
+        <Section
+          title="Layers"
+          defaultOpen
+          tip="Each layer has its own stone size, fill stone and colors, so one project can mix SS10 lettering with an SS16 border. New text, shapes, images and cut lines go on the highlighted layer. Click a layer to work on it — clicking an object on the board jumps to its layer."
+        >
           <div className="layers">
             {layers.map((l) => {
               const t = layerTotals.get(l.id)
@@ -5732,11 +6133,11 @@ export default function App() {
           </details>
         </Section>
 
-        <Section title="Templates" defaultOpen={false}>
-          <p className="hint">
-            {tplCats.reduce((n, c) => n + c.items.length, 0)} public-domain designs — click one to
-            load it as the working image, then tune style and width in the Image section.
-          </p>
+        <Section
+          title="Templates"
+          defaultOpen={false}
+          tip={`${tplCats.reduce((n, c) => n + c.items.length, 0)} public-domain designs — click one to load it as the working image, then tune style and width in the Image section.`}
+        >
           <div className="chiprow" style={{ maxHeight: 74, overflow: 'auto' }}>
             {tplCats.map((c) => (
               <button
@@ -5788,75 +6189,20 @@ export default function App() {
               </button>
             </div>
           )}
-          <p className="hint" style={{ marginTop: 6 }}>Threshold, style and detail are in the Image section.</p>
+          <p className="hint" style={{ marginTop: 6 }}>The template is on the board to trace over — opacity, placement and the trace settings are in the Image section.</p>
         </Section>
 
-        <Section title="Image">
-          {imageSourceUrl && !mcLayers && <div className="image-compare">
-            <figure><img src={imageSourceUrl} alt="Original artwork" /><figcaption>Original</figcaption></figure>
-            {imageMaskUrl && <figure><img src={imageMaskUrl} alt="Threshold and cleanup mask" /><figcaption>Mask</figcaption></figure>}
-            {imageStoneUrl && <figure><img src={imageStoneUrl} alt="Generated stone layout" /><figcaption>Stones</figcaption></figure>}
-          </div>}
-          {layerSizeRow(imgMode !== 'outline')}
-          <div className="grid2">
-            <label>Width (mm)
-              <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
-            </label>
-            <label>Style
-              <select value={imgMode} onChange={(e) => setImgMode(e.target.value as StoneMode)}>
-                <option value="outline">Outline</option>
-                <option value="fill">Fill</option>
-                <option value="both">Outline + fill</option>
-              </select>
-            </label>
-          </div>
-          <label>Detail</label>
-          <div className="chiprow">
-            {([['fine', 'Fine — trace as drawn'], ['smooth', 'Smooth'], ['bold', 'Bold — weld fur/hatching']] as const).map(([v, lbl]) => (
-              <button key={v} className={`chip ${imgDetail === v ? 'active' : ''}`} title={lbl} onClick={() => setImgDetail(v)}>
-                {lbl.split(' — ')[0]}
-              </button>
-            ))}
-          </div>
-          {imgOcr && !imgTextMasked && (
-            <div className="sizeinfo warn">
-              Lettering detected in this image — traced letters come out smeary. Type the real
-              words and they'll render from font geometry instead{imgOcr.bendDeg ? `, arc matched (${imgOcr.bendDeg}°)` : ''}:
-              <input
-                value={imgOcrText}
-                onChange={(e) => setImgOcrText(e.target.value)}
-                placeholder="correct the detected text…"
-                style={{ marginTop: 6 }}
-              />
-              <div className="toolrow">
-                <button
-                  className="primary"
-                  disabled={!imgOcrText.trim()}
-                  onClick={() => {
-                    setImgTextMasked(true) // re-traces without the lettering region
-                    setText(imgOcrText.trim())
-                    setTextBend(imgOcr.bendDeg)
-                    setTextOutput('stones')
-                    openSection('Text', 'input')
-                    setStatus('Lettering masked from the trace — pick a font, then Add; drag the text preview onto the artwork')
-                  }}
-                >Use typed text</button>
-                <button onClick={() => setImgOcr(null)}>Keep traced</button>
-              </div>
-            </div>
-          )}
-          {imgTextMasked && (
-            <p className="hint">
-              Lettering is masked out of this trace — the Text panel is handling it.{' '}
-              <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }} onClick={() => setImgTextMasked(false)}>Unmask</button>
-            </p>
-          )}
-          <label>Threshold {imgThreshold}
-            <input type="range" min={10} max={245} value={imgThreshold} onChange={(e) => setImgThreshold(+e.target.value)} />
+        <Section
+          title="Image"
+          tip="Artwork you import is a tracing reference first: it sits on the board under your design at the opacity you set, so you can draw over it with the Draw or Pen tool. Tracing it automatically — to cut lines or to stones — is a second step, and optional."
+        >
+          <label className="filebtn">{imageFile?.name || 'Choose image (PNG/JPG/SVG) — or drop one on the board'}
+            <input type="file" accept="image/*" onChange={async (e) => {
+              const f = e.target.files?.[0] ?? null
+              if (f) await loadImageFile(f)
+              else setImageFile(null)
+            }} />
           </label>
-          <label className="row"><input type="checkbox" checked={imgInvert} onChange={(e) => setImgInvert(e.target.checked)} /> Invert (light areas get stones)</label>
-          <label className="row"><input type="checkbox" checked={imgAlphaKey} onChange={(e) => setImgAlphaKey(e.target.checked)} /> Use transparency (opaque art = design)</label>
-          <label className="row"><input type="checkbox" checked={imgLinework} onChange={(e) => setImgLinework(e.target.checked)} /> Keep dark linework open (cartoon lines stay stone-free)</label>
           <button
             onClick={() => setTsbOpen((o) => !o)}
             style={{ width: '100%', marginBottom: 6 }}
@@ -5918,71 +6264,171 @@ export default function App() {
               </div>
             </div>
           )}
-          <label className="filebtn">{imageFile?.name || 'Choose image (PNG/JPG/SVG) — or drop one on the board'}
-            <input type="file" accept="image/*" onChange={async (e) => {
-              const f = e.target.files?.[0] ?? null
-              if (f) await loadImageFile(f)
-              else setImageFile(null)
-            }} />
-          </label>
-          <button className={pendingImage ? 'primary urgent' : ''} onClick={generateImage}>
-            {pendingImage ? `Add ${pendingImage} image stones to design` : 'Add image stones'}
-          </button>
-          <details className="sec sub">
-            <summary>Multi-color</summary>
-            <div className="sec-body">
-              <p className="hint">
-                Split the image into color regions — each becomes stones in its own color, one
-                design, one template. Stone sizes come from the Stones and Fill panels.
-              </p>
-              <div className="grid2">
-                <label>Colors
-                  <select value={mcColors} onChange={(e) => setMcColors(+e.target.value)}>
-                    {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </label>
-                <button style={{ alignSelf: 'end' }} disabled={!imageFile} onClick={() => { void traceColors() }}>
-                  Trace colors
-                </button>
-              </div>
-              {mcLayers && mcLayers.map((L, i) => (
-                <div key={i} className="toolrow" style={{ alignItems: 'center', gap: 8 }}>
-                  <input
-                    type="color"
-                    value={L.color}
-                    style={{ width: 34, padding: 0, height: 24, flex: 'none' }}
-                    onChange={(e) => setMcLayers((ls) => ls!.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
-                  />
-                  <span style={{ flex: 1, fontSize: 12, color: '#8b97b5' }}>{Math.round(L.share * 100)}% of the artwork</span>
-                  <button
-                    style={{ width: 'auto', flex: 'none' }}
-                    title="Drop this region — it gets no stones"
-                    onClick={() => setMcLayers((ls) => (ls!.length > 1 ? ls!.filter((_, j) => j !== i) : ls))}
-                  >×</button>
-                </div>
-              ))}
-              {mcLayers && (
-                <button className="primary" onClick={commitMultiColor}>
-                  Add multi-color stones
-                </button>
+          {imageFile && (
+            <>
+              {/* The reference controls come before any trace setting: the
+                  first thing you do with an imported image is place it and
+                  dim it enough to draw over. */}
+              <label className="row" style={{ marginTop: 8 }}>
+                <input type="checkbox" checked={refOn} onChange={(e) => setRefOn(e.target.checked)} />
+                Show on the board to trace over
+              </label>
+              {refOn && (
+                <>
+                  <label>Opacity {refOpacity}%
+                    <input type="range" min={0} max={100} value={refOpacity} onChange={(e) => setRefOpacity(+e.target.value)} />
+                  </label>
+                  <div className="grid2">
+                    <label>Width on the board (mm)
+                      <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
+                    </label>
+                    <label>Height (mm)
+                      <input type="number" value={Math.round(refBox.h)} readOnly disabled title="Follows the width — the artwork keeps its proportions" />
+                    </label>
+                  </div>
+                  <div className="grid2" key={`ref-${refPos ? 'set' : 'mid'}`}>
+                    <label>From left (mm)
+                      <input type="number" step={1} defaultValue={Math.round(refBox.x)}
+                        onChange={(e) => setRefPos({ x: +e.target.value || 0, y: refBox.y })} />
+                    </label>
+                    <label>From top (mm)
+                      <input type="number" step={1} defaultValue={Math.round(refBox.y)}
+                        onChange={(e) => setRefPos({ x: refBox.x, y: +e.target.value || 0 })} />
+                    </label>
+                  </div>
+                  <div className="toolrow">
+                    <button onClick={() => setRefPos(null)}>Center on the board</button>
+                    <button onClick={() => { setImageFile(null); setRefPos(null) }}>Remove image</button>
+                  </div>
+                </>
               )}
-            </div>
-          </details>
-          <button disabled={!imageFile} onClick={() => { void imageAsCutLines() }}>
-            Trace to cut lines (vinyl / stencil)
-          </button>
-          <p className="hint">
-            Trace turns the image's outlines into cut paths instead of stone holes — uses the same
-            Threshold / Invert / transparency settings above. Edit the result with the Nodes tool,
-            offset it, or combine it with Pathfinder.
-          </p>
+              <p className="hint" style={{ marginTop: 10 }}>Or let StoneCut trace it for you:</p>
+              <div className="toolrow">
+                <button disabled={!imageFile} onClick={() => { void imageAsCutLines() }}>
+              Trace to cut lines (vinyl / stencil)
+            </button>
+                <button className={pendingImage ? 'primary urgent' : ''} onClick={generateImage}>
+              {pendingImage ? `Add ${pendingImage} image stones to design` : 'Add image stones'}
+            </button>
+              </div>
+              <p className="hint">
+                Cut lines become vector paths — edit them with the Nodes tool, offset them, combine them
+                with Pathfinder; that is the vinyl and stencil route. Stones become holes in the design.
+                Both read the trace settings below.
+              </p>
+              <details className="sec sub">
+                <summary>Trace settings</summary>
+                <div className="sec-body">
+                  {imageSourceUrl && !mcLayers && <div className="image-compare">
+                    <figure><img src={imageSourceUrl} alt="Original artwork" /><figcaption>Original</figcaption></figure>
+                    {imageMaskUrl && <figure><img src={imageMaskUrl} alt="Threshold and cleanup mask" /><figcaption>Mask</figcaption></figure>}
+                    {imageStoneUrl && <figure><img src={imageStoneUrl} alt="Generated stone layout" /><figcaption>Stones</figcaption></figure>}
+                  </div>}
+                  {layerSizeRow(imgMode !== 'outline')}
+                  <label>Style
+                    <select value={imgMode} onChange={(e) => setImgMode(e.target.value as StoneMode)}>
+                      <option value="outline">Outline</option>
+                      <option value="fill">Fill</option>
+                      <option value="both">Outline + fill</option>
+                    </select>
+                  </label>
+                  <label>Detail</label>
+                  <div className="chiprow">
+                    {([['fine', 'Fine — trace as drawn'], ['smooth', 'Smooth'], ['bold', 'Bold — weld fur/hatching']] as const).map(([v, lbl]) => (
+                      <button key={v} className={`chip ${imgDetail === v ? 'active' : ''}`} title={lbl} onClick={() => setImgDetail(v)}>
+                        {lbl.split(' — ')[0]}
+                      </button>
+                    ))}
+                  </div>
+                  {imgOcr && !imgTextMasked && (
+                    <div className="sizeinfo warn">
+                      Lettering detected in this image — traced letters come out smeary. Type the real
+                      words and they'll render from font geometry instead{imgOcr.bendDeg ? `, arc matched (${imgOcr.bendDeg}°)` : ''}:
+                      <input
+                        value={imgOcrText}
+                        onChange={(e) => setImgOcrText(e.target.value)}
+                        placeholder="correct the detected text…"
+                        style={{ marginTop: 6 }}
+                      />
+                      <div className="toolrow">
+                        <button
+                          className="primary"
+                          disabled={!imgOcrText.trim()}
+                          onClick={() => {
+                            setImgTextMasked(true) // re-traces without the lettering region
+                            setText(imgOcrText.trim())
+                            setTextBend(imgOcr.bendDeg)
+                            setTextOutput('stones')
+                            openSection('Text', 'input')
+                            setStatus('Lettering masked from the trace — pick a font, then Add; drag the text preview onto the artwork')
+                          }}
+                        >Use typed text</button>
+                        <button onClick={() => setImgOcr(null)}>Keep traced</button>
+                      </div>
+                    </div>
+                  )}
+                  {imgTextMasked && (
+                    <p className="hint">
+                      Lettering is masked out of this trace — the Text panel is handling it.{' '}
+                      <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }} onClick={() => setImgTextMasked(false)}>Unmask</button>
+                    </p>
+                  )}
+                  <label>Threshold {imgThreshold}
+                    <input type="range" min={10} max={245} value={imgThreshold} onChange={(e) => setImgThreshold(+e.target.value)} />
+                  </label>
+                  <label className="row"><input type="checkbox" checked={imgInvert} onChange={(e) => setImgInvert(e.target.checked)} /> Invert (light areas get stones)</label>
+                  <label className="row"><input type="checkbox" checked={imgAlphaKey} onChange={(e) => setImgAlphaKey(e.target.checked)} /> Use transparency (opaque art = design)</label>
+                  <label className="row"><input type="checkbox" checked={imgLinework} onChange={(e) => setImgLinework(e.target.checked)} /> Keep dark linework open (cartoon lines stay stone-free)</label>
+                  <details className="sec sub">
+                    <summary>Multi-color</summary>
+                    <div className="sec-body">
+                      <p className="hint">
+                        Split the image into color regions — each becomes stones in its own color, one
+                        design, one template. Stone sizes come from the Stones and Fill panels.
+                      </p>
+                      <div className="grid2">
+                        <label>Colors
+                          <select value={mcColors} onChange={(e) => setMcColors(+e.target.value)}>
+                            {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
+                          </select>
+                        </label>
+                        <button style={{ alignSelf: 'end' }} disabled={!imageFile} onClick={() => { void traceColors() }}>
+                          Trace colors
+                        </button>
+                      </div>
+                      {mcLayers && mcLayers.map((L, i) => (
+                        <div key={i} className="toolrow" style={{ alignItems: 'center', gap: 8 }}>
+                          <input
+                            type="color"
+                            value={L.color}
+                            style={{ width: 34, padding: 0, height: 24, flex: 'none' }}
+                            onChange={(e) => setMcLayers((ls) => ls!.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
+                          />
+                          <span style={{ flex: 1, fontSize: 12, color: '#8b97b5' }}>{Math.round(L.share * 100)}% of the artwork</span>
+                          <button
+                            style={{ width: 'auto', flex: 'none' }}
+                            title="Drop this region — it gets no stones"
+                            onClick={() => setMcLayers((ls) => (ls!.length > 1 ? ls!.filter((_, j) => j !== i) : ls))}
+                          >×</button>
+                        </div>
+                      ))}
+                      {mcLayers && (
+                        <button className="primary" onClick={commitMultiColor}>
+                          Add multi-color stones
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                </div>
+              </details>
+            </>
+          )}
         </Section>
 
-        <Section title="Vector cut">
-          <p className="hint">
-            Cut an SVG's outlines as lines on the Graphtec — vinyl, stencils, the template's own border.
-            Every shape in the file becomes a cut path; text must be converted to outlines first.
-          </p>
+        <Section
+          title="Vector cut"
+          tip="Cut an SVG's outlines as lines on the Graphtec — vinyl, stencils, the template's own border. Every shape in the file becomes a cut path; text must be converted to outlines first."
+        >
           <button onClick={importSvg}>Import SVG…</button>
           {vectors.map((v) => {
             const b = vecBox(v)
@@ -6026,11 +6472,13 @@ export default function App() {
           )}
         </Section>
 
-        <Section title="Align & Pathfinder">
-          <p className="hint">
-            Works on what is selected: cut-line objects (shift-click or box-select for several) and stone designs.
-            {alignCount ? ` ${alignCount} object${alignCount === 1 ? '' : 's'} selected.` : ' Nothing selected.'}
-          </p>
+        <Section
+          title="Align & Pathfinder"
+          tip="Works on what is selected: cut-line objects (shift-click or box-select for several) and stone designs."
+        >
+          {/* the explainer is on the header now; the live count is not an
+              explanation — it answers "will this button do anything?" */}
+          <p className="hint">{alignCount ? `${alignCount} object${alignCount === 1 ? '' : 's'} selected.` : 'Nothing selected.'}</p>
           <label>Align to
             <select value={alignTo} onChange={(e) => setAlignTo(e.target.value as typeof alignTo)}>
               <option value="selection">Selection</option>
@@ -6077,23 +6525,7 @@ export default function App() {
           <p className="hint">Splits a text cut-line object into one object per letter (holes stay with their letter), so you can move or restyle letters independently.</p>
         </Section>
 
-        <Section title="Edit">
-          <p className="hint">
-            <b>{tool === 'select' ? 'Select / move' : tool === 'add' ? 'Add / erase' : tool === 'node' ? 'Nodes' : 'Pen'}</b> — tools are in the bar above the board (V, A, N, P). {tool === 'select'
-              ? 'Click a hole to select it, drag to move. Shift-click adds to the selection, drag on empty board boxes a group. Double-click a design to grab all of it: drag its handles to resize (holes stay the same size, the count changes). Arrow keys nudge 0.5 mm (Shift: 5 mm), Delete removes.'
-              : tool === 'add'
-                ? 'Click empty board to add a hole; clicking an existing hole ERASES it. Switch to Select / move to drag holes.'
-                : tool === 'node'
-                  ? 'Click a cut-line object to edit its curve: drag an anchor to move it, drag a handle to bend the curve (Alt-drag moves one handle on its own), double-click an anchor to switch it between corner and smooth, double-click a segment to add an anchor, shift-click selects several, Delete removes the selected anchors. Diamonds are smooth anchors, squares are corners. Works on cut-line objects (pen paths, imported SVGs, shapes, text cut lines), not on stones.'
-                  : 'Click along the line you want — stones bead along it at the active layer’s stone size and the Stones panel’s spacing. Enter or double-click finishes, clicking the first point closes the loop, Backspace removes the last point, Esc cancels. Press V or Esc (with nothing drawn) to leave the pen.'}
-          </p>
-          {tool === 'pen' && (
-            <p className="hint">{penMode === 'bezier'
-              ? 'Bézier: click to place a corner; press and drag to place a smooth anchor and pull its handles out, like Illustrator’s pen. Click the first anchor to close. Press N afterwards to edit anchors and handles.'
-              : penMode === 'curve'
-                ? 'Smooth curve: click along the curve you want; it bends through every point. Click the first point to close a smooth loop. Press N afterwards to adjust the handles.'
-                : 'Straight: corners at every click. Switch Pen shape (in the bar above) to Bézier to draw with handles, or Smooth curve for a curve through your clicks.'}</p>
-          )}
+        <Section title="Edit" tip={editTip}>
           {selectedEl != null && selBox && (
             <div className="grid2" key={`sz-${selectedEl}-${selBox.minX.toFixed(1)}-${(selBox.maxX - selBox.minX).toFixed(1)}`}>
               <label>Design width (mm)
@@ -6177,8 +6609,7 @@ export default function App() {
           <p className="hint">Pinch or ⌘-scroll = zoom at the cursor · F = fit design · ⌘0 = fit sheet · ⌘+ / ⌘− = zoom.</p>
         </Section>
 
-        <Section title="Production">
-          <p className="hint">Stone counts for this design — what to pull from stock or order.</p>
+        <Section title="Production" tip="Stone counts for this design — what to pull from stock or order.">
           {bom.length === 0 ? (
             <p className="hint">No stones on the board yet.</p>
           ) : (
@@ -6512,9 +6943,14 @@ export default function App() {
           </details>
         </Section>
         <div className="cutbar">
-          <button className="primary" disabled={!cutCount || cutBlocked || sending} onClick={doSend}>{sending ? 'Sending…' : '⚡ Cut on Graphtec'}</button>
+          {cutterReachable
+            ? <button className="primary" disabled={!cutCount || cutBlocked || sending} onClick={doSend}>{sending ? 'Sending…' : '⚡ Cut on Graphtec'}</button>
+            : <button className="primary" disabled={!cutCount || cutBlocked} title="This device cannot drive a cutter — export the file and cut from the desktop app" onClick={() => download(`stonecut-${cutLayerSlug}.svg`, toSVG(framedCutJob), 'image/svg+xml')}>Export cut file</button>}
           <div className="cutbar-meta">
-            {cutCount ? [framedCutJob.stones.length ? `${framedCutJob.stones.length} stones` : '', framedCutJob.paths?.length ? `${framedCutJob.paths.length} cut line${framedCutJob.paths.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ') : 'add a design to cut'}
+            {/* what will cut used to be a line of its own in the header; it
+                belongs next to the button that does it */}
+            {(selectionCut ? 'Selected objects' : cutLayer === 'all' ? 'Whole design' : cutLayer) + ' · '}
+            {cutCount ?[framedCutJob.stones.length ? `${framedCutJob.stones.length} stones` : '', framedCutJob.paths?.length ? `${framedCutJob.paths.length} cut line${framedCutJob.paths.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ') : 'add a design to cut'}
             {fromOrigin && placement === 'artboard' && ` · ${fromOrigin.across.toFixed(2)}″ across, ${fromOrigin.feed.toFixed(2)}″ up from origin`}
           </div>
           {/* The reason a cut is blocked used to live only inside the Cut
@@ -6535,6 +6971,60 @@ export default function App() {
         onPointerUp={() => { panelDrag.current = false }}
       />
 
+      {/* Icon rail. Everything here was reachable only from a menu or a
+          collapsed sidebar section before; Kevin wanted the common tools
+          visible on the board without opening anything. */}
+      <nav className="toolrail" aria-label="Tools">
+        {([
+          ['select', 'select', 'Select / move (V)', () => switchTool('select')],
+          ['add', 'add', 'Add / erase a hole (A)', () => switchTool('add')],
+          ['node', 'node', 'Edit nodes (N)', () => switchTool('node')],
+          ['pen', 'pen', 'Pen — path of stones or a cut line (P)', () => setTool('pen')],
+          ['draw', 'draw', 'Draw freehand — trace by hand into stones or a cut line (D)', () => switchTool('draw')],
+        ] as const).map(([id, icon, tip, run]) => (
+          <button
+            key={id}
+            type="button"
+            className={`railbtn${tool === id ? ' active' : ''}`}
+            aria-pressed={tool === id}
+            aria-label={tip}
+            title={tip}
+            onClick={run}
+          >
+            <Icon name={icon} />
+          </button>
+        ))}
+        <div className="rail-sep" />
+        {([
+          ['text', 'Add text', () => openSection('Text', 'input')],
+          ['shapes', 'Add a shape', () => openSection('Shapes')],
+          ['image', 'Trace an image', () => openSection('Image', 'input[type=file]')],
+          ['fill', 'Fill a shape with stones', () => openSection('Fill')],
+          ['vector', 'Vector cut lines', () => openSection('Vector cut')],
+          ['template', 'Templates', () => openSection('Templates')],
+        ] as const).map(([icon, tip, run]) => (
+          <button key={icon} type="button" className="railbtn" aria-label={tip} title={tip} onClick={run}>
+            <Icon name={icon} />
+          </button>
+        ))}
+        <div className="rail-sep" />
+        <button type="button" className="railbtn" aria-label="Undo (⌘Z)" title="Undo (⌘Z)" onClick={undo}><Icon name="undo" /></button>
+        <button type="button" className="railbtn" aria-label="Redo (⌘⇧Z)" title="Redo (⌘⇧Z)" onClick={redo}><Icon name="redo" /></button>
+        <button
+          type="button"
+          className="railbtn"
+          disabled={!hasSel && !selVecs.size}
+          aria-label="Delete selected (⌫)"
+          title="Delete selected (⌫)"
+          onClick={() => {
+            if (hasSel) { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) }
+            if (selVecs.size) { mutateVectors((prev) => prev.filter((v) => !selVecs.has(v.id))); setSelVecs(new Set()) }
+          }}
+        >
+          <Icon name="trash" />
+        </button>
+      </nav>
+
       <main
         className={`canvas-wrap${dragOver ? ' dragover' : ''}`}
         ref={wrapRef}
@@ -6543,29 +7033,29 @@ export default function App() {
         onDrop={(e) => { void onBoardDrop(e) }}
       >
         <div className="bars" ref={barRef}>
-        {/* Tools live over the board, not in a sidebar section: Kevin found
-            opening Edit on the left to reach them clumsy. */}
-        <div className="toolbar" role="toolbar" aria-label="Tools">
-          <button className={`zbtn${tool === 'select' ? ' active' : ''}`} title="Select / move (V) — click or box-select holes and lines, drag to move" onClick={() => switchTool('select')}>Select</button>
-          <button className={`zbtn${tool === 'add' ? ' active' : ''}`} title="Add / erase (A) — click empty board to add a hole, click a hole to erase it" onClick={() => switchTool('add')}>Add / erase</button>
-          <button className={`zbtn${tool === 'node' ? ' active' : ''}`} title="Nodes (N) — edit a cut line's anchors and handles" onClick={() => switchTool('node')}>Nodes</button>
-          <button className={`zbtn${tool === 'pen' ? ' active' : ''}`} title="Pen (P) — draw a path for stones or a cut line. B = Bézier curves, S = smooth curve, L = straight" onClick={() => setTool('pen')}>Pen</button>
-          {tool === 'pen' && (
+        {/* The tools themselves moved to the icon rail; this bar now carries
+            the options for whichever tool is live, plus its one-line how-to. */}
+        <div className="toolbar" role="toolbar" aria-label="Tool options">
+          <b className="tb-name">{toolName}</b>
+          {/* Output belongs to BOTH freehand tools — finishPen() has always
+              honoured penOut for a Draw stroke, but the control only showed
+              for the Pen, so tracing an image by hand could only make stones. */}
+          {(tool === 'pen' || tool === 'draw') && (
             <>
-              <label className="tb">Pen output
+              <label className="tb">Output
                 <select value={penOut} onChange={(e) => setPenOut(e.target.value as typeof penOut)}>
                   <option value="stones">Stones along the path</option>
                   <option value="line">Cut line</option>
                   <option value="both">Both</option>
                 </select>
               </label>
-              <label className="tb">Pen shape
+              {tool === 'pen' && <label className="tb">Pen shape
                 <select value={penMode} title="L straight · S smooth · B Bézier" onChange={(e) => setPenMode(e.target.value as PenMode)}>
                   <option value="straight">Straight segments (L)</option>
                   <option value="curve">Smooth curve through clicks (S)</option>
                   <option value="bezier">Bézier — drag for handles (B)</option>
                 </select>
-              </label>
+              </label>}
             </>
           )}
           <span className="tb-hint">
@@ -6575,6 +7065,8 @@ export default function App() {
                 ? 'Click empty board to add a hole · click a hole to erase it'
                 : tool === 'node'
                   ? 'Click a line to edit it · drag anchors and handles · double-click a segment to add an anchor, an anchor to toggle corner/smooth · Delete removes'
+                  : tool === 'draw'
+                    ? `Drag with a stylus, finger or mouse · release to commit ${penOut === 'line' ? 'a cut line' : penOut === 'both' ? 'stones and a cut line' : 'stones, beaded at the current size and gap'} · good for tracing a reference image by hand`
                   : penMode === 'bezier'
                     ? 'Click = corner · press-and-drag = curve · click the first point to close · Enter finishes · Esc Esc leaves'
                     : penMode === 'curve'
@@ -6677,11 +7169,13 @@ export default function App() {
           ref={svgRef}
           width={canvasW * zoom}
           height={canvasH * zoom}
-          onMouseDown={onCanvasDown}
+          onPointerDown={onCanvasDown}
           onContextMenu={onCanvasContext}
-          onMouseMove={onCanvasMove}
-          onMouseUp={onCanvasUp}
+          onPointerMove={onCanvasMove}
+          onPointerUp={onCanvasUp}
+          onPointerCancel={onCanvasUp}
           onDoubleClick={onCanvasDoubleClick}
+          style={{ touchAction: 'none' }}
         >
           <defs>
             <pattern id="grid" width={10 * zoom} height={10 * zoom} patternUnits="userSpaceOnUse">
@@ -6760,6 +7254,21 @@ export default function App() {
               )
             })()}
           </g>
+          {/* Reference image: under the stones (they paint on the canvas
+              above this SVG) and under every selection overlay, so it reads
+              as something to trace rather than part of the design. */}
+          {imageSourceUrl && refOn && (
+            <image
+              href={imageSourceUrl}
+              x={refBox.x * zoom}
+              y={refBox.y * zoom}
+              width={refBox.w * zoom}
+              height={refBox.h * zoom}
+              opacity={refOpacity / 100}
+              preserveAspectRatio="none"
+              pointerEvents="none"
+            />
+          )}
           {marquee && (
             <rect
               x={Math.min(marquee.x0, marquee.x1) * zoom}
@@ -6790,6 +7299,22 @@ export default function App() {
               pointerEvents="none"
             />
           ))}
+          {/* Live freehand stroke: the raw ink, plus where the holes will
+              land. Drawn from the UNSIMPLIFIED points so the line tracks the
+              stylus exactly — simplification happens on lift, and showing its
+              result mid-stroke would make the ink lag the tip. */}
+          {tool === 'draw' && stroke && stroke.length > 1 && (() => {
+            const d = 'M' + stroke.map((q) => `${(q.x * zoom).toFixed(1)},${(q.y * zoom).toFixed(1)}`).join('L')
+            const r = ((sizes[curSize]?.holeMm ?? 3) / 2) * zoom
+            return (
+              <g pointerEvents="none">
+                <path d={d} fill="none" stroke="#8fd3ff" strokeWidth={1.5} strokeLinecap="round" />
+                {penOut !== 'line' && strokePreview.map((q, i) => (
+                  <circle key={`s${i}`} cx={q.x * zoom} cy={q.y * zoom} r={r} fill="#f0b95e" fillOpacity={0.35} />
+                ))}
+              </g>
+            )
+          })()}
           {tool === 'pen' && penPts.length > 0 && (() => {
             const d = 'M' + flattenPath(penPath(penPts, false)).map((q) => `${(q.x * zoom).toFixed(1)},${(q.y * zoom).toFixed(1)}`).join('L')
             const r = ((sizes[curSize]?.holeMm ?? 3) / 2) * zoom

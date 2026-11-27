@@ -91,10 +91,6 @@ details.sec[open] summary::before {
   transform: rotate(90deg);
 }
 
-details.sec summary:hover {
-  color: #aab3c6;
-}
-
 details.sec .sec-body {
   padding-bottom: 10px;
 }
@@ -133,7 +129,6 @@ button {
   font-size: 13px;
 }
 
-button:hover:not(:disabled) { background: #303950; }
 button:disabled { opacity: 0.4; cursor: default; }
 button.active { background: #3b5bd9; border-color: #3b5bd9; color: #fff; }
 button.primary {
@@ -143,7 +138,6 @@ button.primary {
   font-weight: 600;
   padding: 11px;
 }
-button.primary:hover:not(:disabled) { background: #37b878; }
 
 /* An uncommitted preview is indistinguishable from a finished design on the
    canvas, so the button that commits it has to ask for attention. */
@@ -153,7 +147,6 @@ button.urgent {
   color: #fff;
   animation: urgentpulse 1.8s ease-in-out infinite;
 }
-button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
 
 @keyframes urgentpulse {
   0%, 100% { box-shadow: 0 0 0 0 #e0a24400; }
@@ -215,7 +208,6 @@ button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
   background: #2a3245;
   color: #aab3c6;
 }
-.searchrow .clearbtn:hover { background: #3b4661; }
 
 .sizeinfo {
   margin: 2px 0 6px;
@@ -305,8 +297,6 @@ button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
   border-radius: 4px;
   margin-left: 6px;
 }
-.fontlist button .delx:hover { background: #46283064; color: #ff8484; }
-.fontlist button:hover { background: #1c2230; }
 .fontlist button.active { background: #2b3a63; color: #fff; }
 .fontlist button.hi { background: #33406b; color: #fff; box-shadow: inset 0 0 0 1px #5b7bd9; }
 
@@ -384,10 +374,17 @@ button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
 .app-body { display: flex; flex: 1; min-height: 0; }
 .menubar {
   display: flex; align-items: center; justify-content: flex-start; gap: 4px;
-  padding: 8px 12px; position: relative;
+  padding: 4px 12px; position: relative;
   background: #1d2230; border-bottom: 1px solid #2b3240;
   font-size: 13px; user-select: none; z-index: 20; flex-shrink: 0;
 }
+/* Workspace switch and save status ride at the end of the menu row. */
+.menubar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 12px; }
+.wsw { display: flex; gap: 2px; padding: 2px; background: #141821; border: 1px solid #2b3240; border-radius: 7px; }
+.wsw button { width: auto; margin: 0; padding: 3px 10px; font-size: 12px; white-space: nowrap; border: 0; border-radius: 5px; background: none; color: #b9c3d6; }
+.wsw button:hover { background: #262d3d; color: #fff; }
+.wsw button.active { background: #3b5bd9; color: #fff; }
+.recovery-dot { color: #8b96ab; font-size: 11px; white-space: nowrap; }
 /* Illustrator-style: brand leads, menus run right beside it (Kevin, 2026-10-17) */
 .menubar .brand { font-weight: 700; color: #fff; letter-spacing: 0.4px; font-size: 14px; margin-right: 18px; }
 .menu { position: relative; }
@@ -395,7 +392,7 @@ button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
   background: none; border: 0; color: #dde3ee; padding: 5px 12px; margin: 0;
   width: auto; border-radius: 5px; cursor: default; font: inherit;
 }
-.menu-title:hover, .menu.open .menu-title { background: #2d3447; color: #fff; }
+.menu.open .menu-title { background: #2d3447; color: #fff; }
 .menu-list {
   /* left-anchored under each title — menus sit mid-bar now, so dropdowns
      have room on both sides */
@@ -408,12 +405,10 @@ button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
   background: none; border: 0; color: #dde3ee; padding: 5px 8px; margin: 0;
   border-radius: 5px; font: inherit; cursor: default; white-space: nowrap;
 }
-.menu-item:hover:not(:disabled) { background: #3b5bdb; color: #fff; }
 .menu-item:disabled { color: #49536b; opacity: 1; cursor: default; }
 .menu-check { width: 12px; font-size: 11px; }
 .menu-label { flex: 1; }
 .menu-key { color: #8b96ab; font-size: 11px; margin-left: 18px; }
-.menu-item:hover:not(:disabled) .menu-key { color: #dfe6ff; }
 .menu-sep { height: 1px; background: #343c50; margin: 5px 4px; }
 
 .shortcuts {
@@ -501,15 +496,46 @@ textarea {
   background: #262c3a;
   touch-action: none;
 }
-.panel-resizer:hover { background: #3b5bd9; }
+
+/* Icon tool rail down the left edge of the board. 44px wide so a 20px icon
+   still gets a finger-sized target on the iPad build. */
+.toolrail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  width: 46px;
+  padding: 6px 0;
+  background: #161a23;
+  border-right: 1px solid #262c3a;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.toolrail::-webkit-scrollbar { display: none; }
+.railbtn {
+  width: 38px;
+  height: 38px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #b9c3d6;
+}
+.railbtn:hover:not(:disabled) { background: #232a39; color: #fff; }
+.railbtn.active { background: #3b5bd9; border-color: #3b5bd9; color: #fff; }
+.railbtn:disabled { opacity: .35; }
+.rail-sep { width: 26px; height: 1px; margin: 5px 0; background: #2d3545; }
+.toolbar .tb-name { color: #e6ecf7; font-size: 12px; margin-right: 4px; }
 
 /* Focus, recovery and first-run navigation remain legible at shop viewing distances. */
 :focus-visible { outline: 2px solid #ffb56b; outline-offset: 3px; }
 .hint, .fontlist .empty, .iconlabels { color: #a6b1c5; font-size: 12px; }
 details.sec summary { color: #b0bbd0; }
-.recovery-strip, .workspace-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; flex-wrap: wrap; background: #191d27; border-bottom: 1px solid #343c50; font-size: 12px; }
-.recovery-strip button, .workspace-bar button { width: auto; margin: 0; padding: 5px 10px; }
-.workspace-bar span { margin-left: auto; color: #b4c0d4; }
 .panel-toggle { display: none; }
 .start-card { position: sticky; z-index: 4; left: 20px; top: 64px; width: min(480px, calc(100% - 40px)); margin: 20px; padding: 22px; background: #202737; border: 1px solid #52617b; border-radius: 14px; box-shadow: 0 8px 35px #0005; }
 .start-card h2 { margin: 0; font-size: 22px; color: #fff; }
@@ -519,11 +545,16 @@ details.sec summary { color: #b0bbd0; }
 .app[data-workspace="design"] .panel > details.sec:not([data-section="Layers"]):not([data-section="Text"]):not([data-section="Stones"]):not([data-section="Fill"]):not([data-section="Shapes"]):not([data-section="Templates"]):not([data-section="Image"]):not([data-section="Vector cut"]),
 .app[data-workspace="prepare"] .panel > details.sec:not([data-section="Layers"]):not([data-section="Edit"]):not([data-section="Align & Pathfinder"]):not([data-section="Production"]),
 .app[data-workspace="produce"] .panel > details.sec:not([data-section="Production"]):not([data-section="Material"]):not([data-section="Cut"]) { display: none; }
-@media (max-width: 760px) {
+/* 900, not 760: iPad portrait is 768-834 CSS px, so the old cutoff put the
+   most common tablet orientation into the DESKTOP layout — a fixed sidebar
+   eating half the width with the board squeezed into what was left. At 900
+   portrait gets the drawer and landscape (1180) keeps the desktop layout. */
+@media (max-width: 900px) {
   .app { height: 100dvh; }
   .menubar { overflow-x: auto; flex-shrink: 0; }
-  .workspace-bar span { width: 100%; margin: 0; }
-  .panel-toggle { display: inline-block; }
+  /* no room for the save status beside the menus on a tablet */
+  .recovery-dot { display: none; }
+  .panel-toggle { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 12px; }
   .app-body { position: relative; }
   .panel { display: none; position: absolute; z-index: 15; left: 0; top: 0; bottom: 0; width: min(340px, 92vw) !important; min-width: 0 !important; box-shadow: 12px 0 24px #0008; }
   .panel-open .panel { display: flex; }
@@ -541,7 +572,7 @@ details.sec summary { color: #b0bbd0; }
 .image-compare { display:flex; gap:6px; margin:8px 0; }
 .image-compare figure { flex:1; min-width:0; margin:0; font-size:11px; text-align:center; color:#b6c4da; }
 .image-compare img { display:block; width:100%; height:90px; object-fit:contain; background:#11151d; border:1px solid #46536b; border-radius:6px; }
-@media (max-width:760px) { .menubar .menu-list { position:fixed; top:44px; left:8px; max-width:calc(100vw - 16px); max-height:75dvh; overflow:auto; } }
+@media (max-width:900px) { .menubar .menu-list { position:fixed; top:44px; left:8px; max-width:calc(100vw - 16px); max-height:75dvh; overflow:auto; } }
 .statusbar .pending-bar { display: flex; flex-direction: column; gap: 2px; }
 .statusbar .pending-bar label { font-size: 11px; }
 .statusbar .pending-bar input { padding: 4px 6px; }
@@ -578,3 +609,78 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .layerrow .grid2 > label { margin-bottom: 2px; }
 .layerrow .dim { font-size: 11px; color: #8b96ab; margin: 2px 0 4px; }
 .layerrow > button { width: 100%; margin-top: 0; }
+
+/* Pointer-dependent styling. A touchscreen has no hover: applying these
+   there leaves the state stuck on after a tap until something else is
+   tapped, which reads as a stuck selection. */
+@media (hover: hover) {
+  button:hover:not(:disabled) { background: #303950; }
+  button.primary:hover:not(:disabled) { background: #37b878; }
+  button.urgent:hover:not(:disabled) { background: #dda047; animation: none; }
+  .searchrow .clearbtn:hover { background: #3b4661; }
+  .fontlist button .delx:hover { background: #46283064; color: #ff8484; }
+  .fontlist button:hover { background: #1c2230; }
+  .menu-item:hover:not(:disabled) { background: #3b5bdb; color: #fff; }
+  .menu-item:hover:not(:disabled) .menu-key { color: #dfe6ff; }
+  .panel-resizer:hover { background: #3b5bd9; }
+  .menu-title:hover { background: #2d3447; color: #fff; }
+  details.sec summary:hover { color: #aab3c6; }
+}
+
+/* ---------- touch and stylus ---------- */
+
+/* Finger-sized controls. Apple asks for 44pt; 40 plus the gaps between rows
+   gets there without reflowing a layout built for a mouse. Applied by INPUT
+   capability rather than screen width, so a touchscreen laptop gets them and
+   an iPad with a trackpad attached does not. */
+@media (pointer: coarse) {
+  button { min-height: 40px; }
+  .zbtn { min-height: 40px; padding: 0 12px; }
+  input[type="text"], input[type="number"], select, input:not([type]) { min-height: 40px; }
+  /* A 4px drag strip is unhittable with a finger; widen the grab area while
+     the visible line stays where it is. */
+  .panel-resizer { width: 18px; margin-left: -7px; background-clip: content-box; }
+  .menu-item { min-height: 40px; display: flex; align-items: center; }
+  /* Range thumbs stay mouse-sized unless asked otherwise, and the stone-size
+     and zoom sliders are primary controls here. */
+  input[type="range"] { height: 32px; }
+}
+
+/* The canvas owns its gestures: one finger or a stylus draws, two fingers pan
+   and zoom (see the gesture layer in App.tsx). Without this the browser
+   scrolls the board out from under the Pencil mid-stroke, and a pinch zooms
+   the whole PAGE — menus and all — instead of the design.
+
+   Scoped to the canvas on purpose: the sidebar must keep scrolling normally. */
+.canvas-wrap {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+.canvas-wrap svg { touch-action: none; }
+
+/* Stop iOS turning a double-tap near the canvas into a page zoom, and a
+   long-press on a stone into a text-selection callout. */
+.canvas-wrap, .zbtn, .menu-title, .menu-item {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Home-indicator and notch clearance. Harmless at 0 on every other host. */
+@supports (padding: env(safe-area-inset-top)) {
+  /* The app is full-screen in the companion, so the menu bar starts UNDER
+     the iOS clock and battery without this — the StoneCut wordmark and the
+     File menu sat behind the status bar. Inset the bar rather than the app
+     shell, which is a 100vh flex column that padding would overflow. */
+  .menubar {
+    padding-top: calc(4px + env(safe-area-inset-top));
+    padding-left: calc(8px + env(safe-area-inset-left));
+    padding-right: calc(8px + env(safe-area-inset-right));
+  }
+  /* Dropdowns are positioned from the top of the viewport at narrow widths,
+     so they need the same offset or they open behind the status bar. */
+  @media (max-width: 900px) {
+    .menubar .menu-list { top: calc(44px + env(safe-area-inset-top)); }
+  }
+  .statusbar { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+}

@@ -1,5 +1,6 @@
 import type { MaterialPreset, Pt, Stone, StoneSpec } from './model'
 import { orderNearestNeighbor } from './geometry'
+import { saveFile } from './save-target'
 
 export interface Job {
   stones: Stone[]
@@ -466,12 +467,15 @@ ${pages.join('\n')}
 </body></html>`
 }
 
+/**
+ * Emit a file to the user. Fire-and-forget by design — every existing caller
+ * is a click handler that treats exporting as done once it returns.
+ *
+ * On iPadOS this becomes a share sheet (see save-target.ts), so it MUST stay
+ * called straight from the user gesture. The promise is not awaited here on
+ * purpose: awaiting it would not make the gesture last any longer, and a
+ * rejection is already handled inside saveFile().
+ */
 export function download(filename: string, content: string, mime = 'text/plain') {
-  const blob = new Blob([content], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+  void saveFile(filename, content, mime)
 }

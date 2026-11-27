@@ -8,6 +8,8 @@
 // Tesseract.js (WASM) loads lazily from CDN on first use (~12MB, cached).
 // Everything degrades silently — detection is an offer, never a gate.
 
+import { canFetchRemoteWasm } from './platform'
+
 export interface DetectedText {
   text: string // best-guess reading (user-editable; may be imperfect)
   rects: { x0: number; y0: number; x1: number; y1: number }[] // mask, fractions of the image
@@ -17,6 +19,20 @@ export interface DetectedText {
 
 let workerP: Promise<unknown> | null = null
 async function getWorker(): Promise<{ recognize: (f: Blob, o: object, out: object) => Promise<{ data: { blocks?: unknown[] } }> }> {
+  // Inside a native app, fetching this bundle at runtime is App Review 2.5.2
+  // territory — downloading executable code — so text detection is OFF in the
+  // companion build and detectText returns null for it.
+  //
+  // Not "geometry still works, only the reading is lost": the mask is
+  // deliberately gated on a successful reading (see the `continue` on a failed
+  // recognize below). A band of shapes that cannot be read as four characters
+  // might be teeth or hat stripes, and masking those would delete artwork the
+  // user wants stoned. No reading therefore means no mask, by design.
+  //
+  // detectText catches this and returns null, which every caller already
+  // treats as "nothing detected" — the offer just never appears.
+  // Vendor tesseract.js into the bundle to turn this back on for iOS.
+  if (!canFetchRemoteWasm()) throw new Error('Text reading is unavailable in the app build')
   if (!workerP)
     workerP = (async () => {
       // runtime CDN URL via indirection — tsc must not try to resolve it

@@ -77,6 +77,57 @@ export function smoothThroughPts(pts: Pt[], closed: boolean): BezPath {
   return p
 }
 
+/**
+ * Ramer–Douglas–Peucker: thin a freehand stroke down to the points that
+ * carry its shape.
+ *
+ * A Pencil reports at up to 240 Hz, so a two-second stroke arrives as several
+ * hundred points sitting fractions of a millimetre apart. Fed straight to
+ * smoothThroughPts that yields an anchor every 0.2 mm — the node editor
+ * becomes unusable, every anchor's tangent is dominated by sensor noise, and
+ * the "curve" visibly wobbles. Keeping only points further than `tolMm` from
+ * the chord their neighbours span preserves corners exactly (a corner is by
+ * definition the furthest point from its chord) while collapsing the long
+ * smooth runs that need no description.
+ *
+ * Iterative rather than recursive: a long stroke can nest thousands deep and
+ * blow the stack on the very input this exists to handle.
+ */
+export function simplifyPath(pts: Pt[], tolMm: number): Pt[] {
+  if (pts.length < 3 || !(tolMm > 0)) return pts.slice()
+  const keep = new Uint8Array(pts.length)
+  keep[0] = 1
+  keep[pts.length - 1] = 1
+  const stack: [number, number][] = [[0, pts.length - 1]]
+  while (stack.length) {
+    const [lo, hi] = stack.pop()!
+    if (hi - lo < 2) continue
+    const a = pts[lo]
+    const b = pts[hi]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len = Math.hypot(dx, dy)
+    let worst = -1
+    let worstD = tolMm
+    for (let i = lo + 1; i < hi; i++) {
+      const p = pts[i]
+      // Degenerate chord (the stroke returned to its start): fall back to
+      // straight-line distance, or every point reads as zero deviation and a
+      // closed loop collapses to two points.
+      const d = len < 1e-9
+        ? Math.hypot(p.x - a.x, p.y - a.y)
+        : Math.abs(dy * (p.x - a.x) - dx * (p.y - a.y)) / len
+      if (d > worstD) { worstD = d; worst = i }
+    }
+    if (worst < 0) continue
+    keep[worst] = 1
+    stack.push([lo, worst], [worst, hi])
+  }
+  const out: Pt[] = []
+  for (let i = 0; i < pts.length; i++) if (keep[i]) out.push(pts[i])
+  return out
+}
+
 // Insert an anchor on segment `seg` at parameter t (de Casteljau), keeping
 // the curve's shape exactly.
 export function splitAt(p: BezPath, seg: number, t: number): BezPath {

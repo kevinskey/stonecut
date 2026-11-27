@@ -8,6 +8,8 @@
 // Typed locally rather than against lib.dom so the build does not depend on
 // the TS dom lib carrying the full File System Access surface.
 
+import { inDesktopShell } from './platform'
+
 export const DESIGN_EXT = '.stonecut'
 
 export interface FSFileHandle {
@@ -44,8 +46,7 @@ const w = window as unknown as {
  * real Chrome tab is fine. The download path IS reliable there — it opens
  * the native save panel — so take it instead of risking a hang.
  */
-const inDesktopShell = /Electron\//.test(navigator.userAgent) || window.location.protocol === 'file:'
-export const fsSupported = typeof w.showSaveFilePicker === 'function' && !inDesktopShell
+export const fsSupported = typeof w.showSaveFilePicker === 'function' && !inDesktopShell()
 
 /** OS save dialog. null = user cancelled. */
 export async function pickSaveHandle(suggestedName: string): Promise<FSFileHandle | null> {
