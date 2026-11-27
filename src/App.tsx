@@ -4731,6 +4731,20 @@ export default function App() {
     const r = addVector(contours, shapeKind)
     if (r) setStatus(`Added ${shapeKind} as a cut line · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm`)
   }, [shapeKind, shapeW, shapeH, addVector])
+  // Insert artwork straight from the board's right-click menu. The Image
+  // section's own file input is the same call; this saves opening a section
+  // to start a trace.
+  const pickImageFile = useCallback(() => {
+    const inp = document.createElement('input')
+    inp.type = 'file'
+    inp.accept = 'image/*'
+    inp.onchange = () => {
+      const f = inp.files?.[0]
+      if (!f) return
+      void loadImageFile(f).then(() => openSection('Image'))
+    }
+    inp.click()
+  }, [loadImageFile, openSection])
   const importSvg = useCallback(() => {
     const inp = document.createElement('input')
     inp.type = 'file'
@@ -7647,6 +7661,11 @@ export default function App() {
                           'sep' as const,
                         ]
                       : []),
+                    { label: 'Insert graphic…', onClick: () => run(pickImageFile) },
+                    { label: 'Insert cut file (SVG)…', onClick: () => run(importSvg) },
+                    { label: 'Browse templates…', onClick: () => run(() => openSection('Templates')) },
+                    { label: 'Add text…', onClick: () => run(() => openSection('Text', 'input')) },
+                    'sep',
                     { label: 'Select all', disabled: !stones.length && !vectors.length, onClick: () => run(() => { setSelection(new Set(stones.map((_, i) => i))); setSelVecs(new Set(vectors.map((v) => v.id))) }) },
                     { label: 'Center on board', disabled: !stones.length && !vectors.length, onClick: () => run(centerOnBoard) },
                     { label: 'Move to origin corner', disabled: !stones.length && !vectors.length, onClick: () => run(() => placeFromOrigin(0.5, 0.5)) },
