@@ -12,6 +12,7 @@ import { findOverlaps } from './geometry'
 import { splitContoursIntoLetters, splitContoursIntoShapes } from './contours'
 import { offsetPaths } from './offset'
 import { Icon } from './icons'
+import { beadAlongPath } from './bead'
 import { grantedCutter } from './usb'
 import { distToPaths, parseSvgToPaths, pathsToD } from './vector'
 import { booleanPaths } from './boolean'
@@ -2699,77 +2700,10 @@ export default function App() {
   // curves (imported SVG arcs, circles) have no sharp vertices, so they
   // still space by arc length, where chord and arc agree. A run shorter
   // than the legal gap drops its far stone rather than crowd the corner.
-  const stonesAlongPath = useCallback((pts: Pt[], closed: boolean): Pt[] => {
-    if (pts.length < 2) return pts.map((q) => ({ ...q }))
-    const hole = sizes[curSize]?.holeMm ?? 3
-    const hardGap = hardGapOf(gap)
-    const rhythm = hole + Math.max(gap, hardGap)
-    const minD = hole + hardGap - 0.01
-    // drop zero-length steps so corner detection sees real directions
-    const path: Pt[] = []
-    for (const q of pts) { const l = path[path.length - 1]; if (!l || Math.hypot(q.x - l.x, q.y - l.y) > 1e-6) path.push(q) }
-    if (closed && path.length > 1 && Math.hypot(path[0].x - path[path.length - 1].x, path[0].y - path[path.length - 1].y) <= 1e-6) path.pop()
-    const n = path.length
-    if (n < 2) return [{ ...path[0] }]
-    const dir = (a: Pt, b: Pt) => { const d = Math.hypot(b.x - a.x, b.y - a.y); return { x: (b.x - a.x) / d, y: (b.y - a.y) / d } }
-    const corner = (i: number) => {
-      if (!closed && (i === 0 || i === n - 1)) return true
-      const a = path[(i - 1 + n) % n], b = path[i], c = path[(i + 1) % n]
-      const u = dir(a, b), v = dir(b, c)
-      return u.x * v.x + u.y * v.y < Math.cos(35 * Math.PI / 180)
-    }
-    const corners: number[] = []
-    for (let i = 0; i < n; i++) if (corner(i)) corners.push(i)
-    const out: Pt[] = []
-    const far = (q: Pt) => !out.length || Math.hypot(q.x - out[out.length - 1].x, q.y - out[out.length - 1].y) >= minD
-    // even arc-length stepping along one run of the path, endpoints excluded
-    const stepRun = (from: number, to: number, withEnd: boolean) => {
-      const seg: { a: Pt; b: Pt; len: number }[] = []
-      let total = 0
-      // `first` makes this a do-while: the smooth-loop case below calls
-      // stepRun(0, 0) meaning "the WHOLE loop", and `i !== to` was false on
-      // entry, so it collected no segments and returned immediately — a
-      // cornerless shape (any smooth oval, every toe of a traced paw) got
-      // exactly one stone. Runs between corners pass from !== to and are
-      // unaffected.
-      for (let i = from, first = true; first || i !== to; i = (i + 1) % n, first = false) {
-        const a = path[i], b = path[(i + 1) % n]
-        const len = Math.hypot(b.x - a.x, b.y - a.y)
-        seg.push({ a, b, len }); total += len
-      }
-      if (!seg.length) return
-      const k = Math.max(1, Math.floor(total / (rhythm * 0.98) + 1e-6))
-      const step = total / k
-      let si = 0, acc = 0
-      for (let j = 1; j < k + (withEnd ? 1 : 0); j++) {
-        const target = Math.min(j * step, total - 1e-9)
-        while (si < seg.length - 1 && acc + seg[si].len < target) { acc += seg[si].len; si++ }
-        const t = Math.max(0, Math.min(1, (target - acc) / seg[si].len))
-        const q = { x: seg[si].a.x + (seg[si].b.x - seg[si].a.x) * t, y: seg[si].a.y + (seg[si].b.y - seg[si].a.y) * t }
-        if (far(q)) out.push(q)
-      }
-    }
-    if (!corners.length) {
-      // smooth loop: no anchor, divide the whole loop evenly from the start
-      out.push({ ...path[0] })
-      stepRun(0, 0, false)
-    } else {
-      for (let c = 0; c < corners.length; c++) {
-        const i = corners[c]
-        if (far(path[i])) out.push({ ...path[i] })
-        const last = c === corners.length - 1
-        if (last && !closed) break
-        const to = last ? corners[0] : corners[c + 1]
-        // A closed loop with exactly ONE corner wraps to itself here, so the
-        // old `i !== to` guard skipped its only run and the shape got a
-        // single stone on that corner. from === to now means "all the way
-        // round" (see stepRun), which is exactly right for one corner.
-        if (i !== to || (closed && corners.length === 1)) stepRun(i, to, false)
-      }
-    }
-    if (closed && out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < minD) out.pop()
-    return out
-  }, [sizes, curSize, gap])
+  const stonesAlongPath = useCallback(
+    (pts: Pt[], closed: boolean): Pt[] => beadAlongPath(pts, closed, sizes[curSize]?.holeMm ?? 3, gap, hardGapOf(gap)),
+    [sizes, curSize, gap],
+  )
   const penPreview = useMemo(
     () => (tool === 'pen' && penPts.length > 1 ? stonesAlongPath(flattenPath(penPath(penPts, false)), false) : []),
     [tool, penPts, stonesAlongPath, penPath],
