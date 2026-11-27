@@ -60,6 +60,7 @@ const tsbApi = (path: string) => (PACKAGED ? TSB_ORIGIN + path : path)
 
 type Tool = 'select' | 'add' | 'node' | 'pen' | 'draw'
 type StoneMode = 'outline' | 'fill' | 'both'
+const textRasterScale = (widthMm: number) => widthMm <= 150 ? 6 : widthMm <= 300 ? 4 : 3
 // What a committed design was generated FROM, kept so it can be re-stoned
 // at another size. Contours are normalised to a (0,0) top-left corner at
 // the scale they were generated; sx/sy is the scale the element is at now.
@@ -988,6 +989,54 @@ export default function App() {
     mutate((prev) => prev.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })))
   }, [fromOrigin, originCorner, mutate])
 
+  // The contours -> stones stage, shared by text and shapes. Both feed the
+  // same outline/fill machinery; only where the contours come from differs.
+  const contoursToStones = useCallback(
+    (contours: Pt[][], mode: StoneMode, wholeWord = true, L: Layer = activeLayer, pxPerMm = 6) => {
+    const hole = sizes[L.size]?.holeMm ?? 3
+    const hardGap = hardGapOf(gap)
+    const rhythm = hole + gap
+    const idx = new SpacingIndex(hole + hardGap)
+    const pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[] = []
+    const grid = rasterizeContours(contours, pxPerMm, outlineDesign === 'ghost' || outlineDesign === 'double' ? rhythm + hole : 0.5)
+    let outline: { x: number; y: number }[] = []
+    if (mode !== 'fill') {
+      if (outlineDesign === 'ghost') {
+        outline = offsetRows(grid, hole, hardGap, idx, rhythm, rhythm * 0.55, true, uniformRhythm)
+      } else {
+        outline = outlineOrSpine(contours, grid, hole, hardGap, idx, outlineStyle, wholeWord, rhythm, uniformRhythm)
+        if (outlineDesign === 'double')
+          outline = outline.concat(offsetRows(grid, hole, hardGap, idx, rhythm, rhythm, true, uniformRhythm))
+      }
+    }
+    pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
+    if (mode !== 'outline') {
+      const fHole = sizes[L.fillSize]?.holeMm ?? 2.5
+      const fGap = hardGapOf(fillGap)
+      // The lattice steps on the FILL stone's own pitch, not the outline's.
+      // Inheriting the outline rhythm spaces small fill stones as if they
+      // were the big outline ones, which reads as padding on both axes.
+      // The DESIGN spacing applies to the fill too: fGap is only the legal
+      // floor (capped at 1.2 mm), so stepping on fHole + fGap made Open and
+      // Scatter fill exactly like Standard — "no difference" on the board.
+      const fRhythm = fHole + fillGap
+        // A fill stone only has to sit inside the shape; its clearance from
+          // the outline is already enforced per-pair by fIdx below. Insetting a
+          // whole rhythm as well padded the fill twice and left a dead band
+          // between the outline and the first lattice line.
+          const fInset = fHole / 2 + 0.1
+      const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
+      for (const p of outline) fIdx.add(p, hole / 2)
+      const f = wholeWord
+        ? fillByGlyph(contours, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
+        : fillStones(grid, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
+      pts.push(...f.map((p) => ({ ...p, size: L.fillSize, color: L.fillColor, layer: 'fill' as const })))
+    }
+      return pts
+    },
+    [activeLayer, gap, fillGap, sizes, uniformRhythm, outlineDesign, outlineStyle, fillStyle],
+  )
+
   // live text preview: sample the selected font before committing stones
   const textPreview = useMemo(() => {
     if (!font || !text.trim()) return null
@@ -1157,55 +1206,17 @@ export default function App() {
       try {
         const hole = sizes[curSize]?.holeMm ?? 3
         const hardGap = hardGapOf(gap)
-        const rhythm = hole + gap
-        const idx = new SpacingIndex(hole + hardGap)
-        const pts: { x: number; y: number; size?: string; color?: string }[] = []
-        let noFill = false
-        // ghost and double both put a row OUTSIDE the letter — pad the grid
-        // so the outer row isn't clipped at the raster edge
-        const previewPx = textPreview.widthMm <= 150 ? 6 : textPreview.widthMm <= 300 ? 4 : 3
-        const grid = rasterizeContours(textPreview.contours, previewPx, outlineDesign === 'ghost' || outlineDesign === 'double' ? rhythm + hole : 0.5)
+        // Show only the outline during font browsing (fill is expensive).
+        const pts = fontOpen && textMode === 'fill' ? [] : contoursToStones(
+          textPreview.contours,
+          fontOpen ? 'outline' : textMode,
+          true,
+          activeLayer,
+          textRasterScale(textPreview.widthMm),
+        )
+        const noFill = textMode === 'both' && !fontOpen && !pts.some((p) => p.layer === 'fill')
         setCanEcho(true)
         setEchoUpsize(null)
-        let outline: { x: number; y: number }[] = []
-        if (textMode !== 'fill') {
-          if (outlineDesign === 'ghost') {
-            outline = offsetRows(grid, hole, hardGap, idx, rhythm, rhythm * 0.55, true, uniformRhythm)
-          } else {
-            outline = outlineOrSpine(textPreview.contours, grid, hole, hardGap, idx, outlineStyle, true, rhythm, uniformRhythm)
-            // the echo row floats OUTSIDE the edge row — outside always has
-            // room, unlike the old inside echo that needed wide strokes
-            if (outlineDesign === 'double')
-              outline = outline.concat(offsetRows(grid, hole, hardGap, idx, rhythm, rhythm, true, uniformRhythm))
-          }
-        }
-        pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
-        // While the font picker is open you're comparing letterforms, and the
-        // fill is by far the most expensive stage — computing it on every
-        // arrow-key step blocked the main thread for over a second and made
-        // the app feel frozen. Show the outline while browsing; the full
-        // design lands the moment the picker closes.
-        if (textMode !== 'outline' && !fontOpen) {
-          const fHole = sizes[fillSize]?.holeMm ?? 2.5
-          const fGap = hardGapOf(fillGap)
-          // EVEN SPACING FIRST: the fill continues the outline's rhythm, so a
-          // letter reads as one uniform field of stones rather than an outline
-          // with a differently-paced infill. The customer picks the fill STONE
-          // SIZE; the beat is shared.
-          // The lattice steps on the FILL stone's own pitch, not the outline's.
-          // Inheriting the outline rhythm spaces small fill stones as if they
-          // were the big outline ones, which reads as padding on both axes.
-          const fRhythm = fHole + fGap
-          // A fill stone only has to sit inside the shape; its clearance from
-          // the outline is already enforced per-pair by fIdx below. Insetting a
-          // whole rhythm as well padded the fill twice and left a dead band
-          // between the outline and the first lattice line.
-          const fInset = fHole / 2 + 0.1
-          const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
-            const f = fillByGlyph(textPreview.contours, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
-          pts.push(...f.map((p) => ({ ...p, size: fillSize, color: fillColor, layer: 'fill' as const })))
-          if (!f.length && textMode === 'both') noFill = true
-        }
         // Recompute the advisory EVERY run, including clearing it. Setting it
         // only when a condition holds leaves the previous design's warning on
         // screen — GLEE was reporting abcdefg's centre lines.
@@ -1287,7 +1298,7 @@ export default function App() {
       }
     }, 350)
     return () => window.clearTimeout(t)
-  }, [textPreview, wantStones, curSize, gap, fillGap, sizes, textMode, outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, fontOpen, pinPreviewBase, textHeight])
+  }, [textPreview, wantStones, curSize, gap, sizes, textMode, fontOpen, pinPreviewBase, textHeight, activeLayer, contoursToStones])
 
   // live IMAGE preview: once you have ASKED for a trace, settings changes
   // re-stone the artwork automatically, nothing committed until you press
@@ -1397,60 +1408,16 @@ export default function App() {
     [curSize, activeLayerId, mutate, previewOffX, nextEl],
   )
 
-  // The contours -> stones stage, shared by text and shapes. Both feed the
-  // same outline/fill machinery; only where the contours come from differs.
-  const contoursToStones = useCallback(
-    (contours: Pt[][], mode: StoneMode, wholeWord = true, L: Layer = activeLayer) => {
-    const hole = sizes[L.size]?.holeMm ?? 3
-    const hardGap = hardGapOf(gap)
-    const rhythm = hole + gap
-    const idx = new SpacingIndex(hole + hardGap)
-    const pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[] = []
-    const grid = rasterizeContours(contours, 6, outlineDesign === 'ghost' || outlineDesign === 'double' ? rhythm + hole : 0.5)
-    let outline: { x: number; y: number }[] = []
-    if (mode !== 'fill') {
-      if (outlineDesign === 'ghost') {
-        outline = offsetRows(grid, hole, hardGap, idx, rhythm, rhythm * 0.55, true, uniformRhythm)
-      } else {
-        outline = outlineOrSpine(contours, grid, hole, hardGap, idx, outlineStyle, wholeWord, rhythm, uniformRhythm)
-        if (outlineDesign === 'double')
-          outline = outline.concat(offsetRows(grid, hole, hardGap, idx, rhythm, rhythm, true, uniformRhythm))
-      }
-    }
-    pts.push(...outline.map((p) => ({ ...p, layer: 'outline' as const })))
-    if (mode !== 'outline') {
-      const fHole = sizes[L.fillSize]?.holeMm ?? 2.5
-      const fGap = hardGapOf(fillGap)
-      // The lattice steps on the FILL stone's own pitch, not the outline's.
-      // Inheriting the outline rhythm spaces small fill stones as if they
-      // were the big outline ones, which reads as padding on both axes.
-      // The DESIGN spacing applies to the fill too: fGap is only the legal
-      // floor (capped at 1.2 mm), so stepping on fHole + fGap made Open and
-      // Scatter fill exactly like Standard — "no difference" on the board.
-      const fRhythm = fHole + fillGap
-        // A fill stone only has to sit inside the shape; its clearance from
-          // the outline is already enforced per-pair by fIdx below. Insetting a
-          // whole rhythm as well padded the fill twice and left a dead band
-          // between the outline and the first lattice line.
-          const fInset = fHole / 2 + 0.1
-      const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
-      for (const p of outline) fIdx.add(p, hole / 2)
-      const f = wholeWord
-        ? fillByGlyph(contours, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
-        : fillStones(grid, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
-      pts.push(...f.map((p) => ({ ...p, size: L.fillSize, color: L.fillColor, layer: 'fill' as const })))
-    }
-      return pts
-    },
-    [activeLayer, gap, fillGap, sizes, uniformRhythm, outlineDesign, outlineStyle, fillStyle],
-  )
-
   const generateText = useCallback(() => {
     if (!font) { setStatus('Upload a font file first (.ttf/.otf)'); return }
     if (!textPreview) { setStatus('Type some text first'); return }
     // the preview's contours already carry the arc bend
     const { contours } = textPreview
-    const pts = contoursToStones(contours, textMode)
+    const pts = contoursToStones(contours, textMode, true, activeLayer, textRasterScale(textPreview.widthMm))
+    if (!pts.length) {
+      setStatus('No stones fit this text at the current settings. Increase Height, use a smaller stone, or try Outline only.')
+      return
+    }
     // commit exactly where the preview showed; release the pin so the next
     // preview session stacks below the committed stones
     const offsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
@@ -1464,7 +1431,7 @@ export default function App() {
     setPreviewBaseY(null); setPreviewOffX(10)
     setPreviewLive(false)
     setStatus(`Added ${pts.length} stones from text`)
-  }, [font, fontName, selFont, weight, text, textHeight, letterSpacing, textBend, textPreview, textMode, contoursToStones, stones.length, bbox.maxY, previewBaseY, addGenerated])
+  }, [font, fontName, selFont, weight, text, textHeight, letterSpacing, textBend, textPreview, textMode, contoursToStones, activeLayer, stones.length, bbox.maxY, previewBaseY, addGenerated])
 
   const generateShape = useCallback(() => {
     const { contours } = shapeToContours(shapeKind, shapeW, shapeH)
@@ -2562,6 +2529,9 @@ export default function App() {
   const settingsTick = useRef(0)
   useEffect(() => {
     if (settingsTick.current++ === 0) return // mount
+    // The selection-specific pass owns this edit. Running both first changes
+    // the count (and anchor) before Re-space gets to the selected lettering.
+    if (selection.size || selVecs.size) return
     const last = lastTextRef.current
     const r = last && elementsRef.current[last.el]
     const alive = !!r && stonesRef.current.some((st) => st.el === last!.el)
@@ -2893,17 +2863,21 @@ export default function App() {
       else { a.x += st.x; a.y += st.y; a.n++ }
     }
     for (const a of anchor.values()) { a.x /= a.n; a.y /= a.n }
-    pushUndo(stonesRef.current)
     const hit = new Set([...targets, ...recipes])
     const kept = stonesRef.current.filter((st) => st.el == null || !hit.has(st.el))
     const fresh: Stone[] = []
     for (const e of targets) {
+      const countBefore = fresh.length
       const rec = beads[e]
       const lay = layerOf(stonesRef.current.find((st) => st.el === e) ?? { lay: activeLayerId })
       rec.contours.forEach((c, k) => {
         for (const q of stonesAlongPath(c, rec.closed[k] ?? false))
           fresh.push({ x: q.x, y: q.y, size: curSize, layer: 'outline', el: e, lay })
       })
+      if (fresh.length === countBefore) {
+        setStatus('No stones fit a selected line at this size and spacing. The selection was kept unchanged.')
+        return
+      }
     }
     // outline / fill / both follows the panel when the three sources agree,
     // so picking a mode with a design selected RE-MAKES it that way rather
@@ -2917,13 +2891,17 @@ export default function App() {
       const scaled = r.contours.map((c) => c.map((q) => ({ x: q.x * r.sx, y: q.y * r.sy })))
       const made = contoursToStones(scaled, mode, r.wholeWord, L)
       const a = anchor.get(e)
-      if (!made.length || !a) continue
+      if (!made.length || !a) {
+        setStatus('No stones fit a selected design at this size and spacing. The selection was kept unchanged.')
+        return
+      }
       let cx = 0, cy = 0
       for (const p of made) { cx += p.x; cy += p.y }
       const dx = a.x - cx / made.length, dy = a.y - cy / made.length
       for (const p of made)
         fresh.push({ x: p.x + dx, y: p.y + dy, size: p.size ?? L.size, color: p.color, layer: p.layer ?? 'outline', el: e, lay: L.id })
     }
+    pushUndo(stonesRef.current)
     if (modeNow.size) {
       const withMode = { ...elementsRef.current }
       for (const [e, mode] of modeNow) withMode[e] = { ...withMode[e], mode }
@@ -4639,6 +4617,10 @@ export default function App() {
     : textOutput === 'both'
       ? (pendingText ? `Add ${pendingText} stones + cut lines` : 'Add stones + cut lines')
       : (pendingText ? `Add ${pendingText} text stones to design` : 'Add text stones')
+  // A letter outline can be visible even when the project remembers Cut
+  // lines or no text output has been chosen. Give that preview its own
+  // action; pendingText only counts calculated stones and is zero here.
+  const textOutlineOnly = previewLive && !!textPreview?.contours.length && !wantStones
 
   // Starting width so the artwork's MEDIAN stroke holds two wall rows at
   // the current stone size — the analyzer already measured stroke deciles.
@@ -5869,6 +5851,14 @@ export default function App() {
               </div>
             </div>
           )}
+          {textOutlineOnly && (
+            <div className="pending-bar">
+              <b className="pending">Text outline only — no text stones added yet</b>
+              <div className="toolrow" style={{ gap: 6, marginTop: 4 }}>
+                <button className="primary" onClick={() => setTextOutput('stones')}>Preview text stones</button>
+              </div>
+            </div>
+          )}
           {pending > 0 && (
             <div className="pending-bar">
               <b className="pending">{pending} stone{pending === 1 ? '' : 's'} previewed — not added yet</b>
@@ -5921,7 +5911,7 @@ export default function App() {
                     <span className="layer-count">{t?.stones ?? 0} stones{t?.lines ? ` · ${t.lines} line${t.lines === 1 ? '' : 's'}` : ''}</span>
                   </div>
                   <div className="layer-ctl">
-                    <label>Stones
+                    <label>Outline
                       <span className="pick">
                         {/* The Lrisy swatches hang off the colour square and
                             open on hover (focus-within covers keyboard and
@@ -7754,6 +7744,9 @@ export default function App() {
                           { label: 'Discard previews', onClick: () => run(discardPreviews) },
                           'sep' as const,
                         ]
+                      : []),
+                    ...(textOutlineOnly
+                      ? [{ label: 'Preview text stones', onClick: () => run(() => setTextOutput('stones')) }]
                       : []),
                     { label: 'Insert graphic…', onClick: () => run(pickImageFile) },
                     { label: 'Insert cut file (SVG)…', onClick: () => run(importSvg) },
