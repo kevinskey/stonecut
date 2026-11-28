@@ -3137,11 +3137,20 @@ export default function App() {
           finishPen(true) // clicking back on the start closes the loop
           return
         }
-        const next = [...penPtsRef.current, anchorAt(p)]
+        // Shift constrains the new segment to horizontal, vertical or 45°
+        // from the previous point, like every other drawing program.
+        const last = penPtsRef.current[penPtsRef.current.length - 1]
+        let q = p
+        if (e.shiftKey && last) {
+          const len = Math.hypot(p.x - last.x, p.y - last.y)
+          const ang = Math.round(Math.atan2(p.y - last.y, p.x - last.x) / (Math.PI / 4)) * (Math.PI / 4)
+          q = { ...p, x: last.x + Math.cos(ang) * len, y: last.y + Math.sin(ang) * len }
+        }
+        const next = [...penPtsRef.current, anchorAt(q)]
         penPtsRef.current = next
         setPenPts(next)
         // Bézier: keep the button down and drag to pull the handles out
-        if (penMode === 'bezier') penDragRef.current = { idx: next.length - 1, p0: p }
+        if (penMode === 'bezier') penDragRef.current = { idx: next.length - 1, p0: q }
         return
       }
       if (tool === 'node') {
@@ -5583,7 +5592,7 @@ export default function App() {
     ? 'B\u00e9zier: click to place a corner; press and drag to place a smooth anchor and pull its handles out, like Illustrator\u2019s pen. Click the first anchor to close. Press N afterwards to edit anchors and handles.'
     : penMode === 'curve'
       ? 'Smooth curve: click along the curve you want; it bends through every point. Click the first point to close a smooth loop. Press N afterwards to adjust the handles.'
-      : 'Straight: corners at every click. Switch Pen shape (in the bar above the board) to B\u00e9zier to draw with handles, or Smooth curve for a curve through your clicks.'
+      : 'Straight: corners at every click. Hold Shift while clicking to keep the segment perfectly horizontal, vertical or at 45\u00b0. Switch Pen shape (in the bar above the board) to B\u00e9zier to draw with handles, or Smooth curve for a curve through your clicks.'
   const editTip = `${toolName} — tools are on the icon rail beside the board (V, A, N, P, D). ${toolHelp}${tool === 'pen' ? ` ${penHelp}` : ''}`
   const sectionItems = ['Layers', 'Text', 'Stones', 'Shapes', 'Templates', 'Image', 'Vector cut', 'Align & Pathfinder', 'Edit', 'Production', 'Material', 'Cut']
   const menus: Menu[] = [
@@ -7479,7 +7488,7 @@ export default function App() {
                     ? 'Click = corner · press-and-drag = curve · click the first point to close · Enter finishes · Esc Esc leaves'
                     : penMode === 'curve'
                       ? 'Click along the curve · click the first point to close · Enter finishes · Esc Esc leaves'
-                      : 'Click to place corners · click the first point to close · Enter finishes · Esc Esc leaves'}
+                      : 'Click to place corners · hold Shift for level, plumb or 45° · click the first point to close · Enter finishes · Esc Esc leaves'}
           </span>
         </div>
         <div className="zoombar">
