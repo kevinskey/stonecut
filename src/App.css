@@ -567,7 +567,8 @@ details.sec summary { color: #b0bbd0; }
   /* no room for the save status beside the menus on a tablet */
   .recovery-dot { display: none; }
   .panel-toggle { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 12px; }
-  .cut-quick { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .cut-quick { display: block; position: fixed; right: 14px; bottom: 14px; z-index: 14; width: auto; margin: 0; padding: 10px 16px; font-size: 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 6px 18px #000a; }
+  .panel-open .cut-quick { display: none; }
   .app-body { position: relative; }
   .panel { display: none; position: absolute; z-index: 15; left: 0; top: 0; bottom: 0; width: min(340px, 92vw) !important; min-width: 0 !important; box-shadow: 12px 0 24px #0008; }
   .panel-open .panel { display: flex; }
