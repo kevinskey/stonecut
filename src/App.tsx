@@ -382,6 +382,10 @@ export default function App() {
   // finished design puts a stone in it.
   const [tool, setTool] = useState<Tool>('select')
   const [addSize, setAddSize] = useState<'auto' | string>('auto') // stone size for manual adds
+  // which field a manual add lands in: Auto blends with the nearest stone,
+  // Outline/Fill force it — there was no way to put a fill stone in an
+  // outline gap or vice versa
+  const [addField, setAddField] = useState<'auto' | 'outline' | 'fill'>('auto')
   const [outlineDesign, setOutlineDesign] = useState<'single' | 'double' | 'ghost' | 'centerline'>('single')
   const [strokePolicy, setStrokePolicy] = useState<'auto' | 'walls'>('auto')
   const [uniformRhythm, setUniformRhythm] = useState(true)
@@ -3285,7 +3289,10 @@ export default function App() {
                 if (d < bfD) { bfD = d; bf = i }
               } else if (d < boD) { boD = d; bo = i }
             }
-            const best = bo >= 0 && (bf < 0 || boD <= bfD + 3) ? bo : bf
+            // a forced field only blends with ITS OWN kind of neighbour
+            const best = addField === 'outline' ? bo
+              : addField === 'fill' ? bf
+              : bo >= 0 && (bf < 0 || boD <= bfD + 3) ? bo : bf
             let el: number | undefined
             if (best >= 0) {
               // blend in with the field being clicked into: layer, colour and
@@ -3295,9 +3302,18 @@ export default function App() {
               el = stones[best].el
               if (addSize === 'auto') size = stones[best].size
             }
+            if (addField !== 'auto') {
+              layer = addField
+              // no same-field neighbour: take the active layer's own values
+              if (best < 0) {
+                color = addField === 'fill' ? activeLayer.fillColor : activeLayer.color
+                if (addSize === 'auto') size = addField === 'fill' ? activeLayer.fillSize : activeLayer.size
+              }
+            }
             mutate((prev) => [...prev, { x: p.x, y: p.y, size, color, layer, el, lay: best >= 0 ? layerOf(stones[best]) : activeLayerId }])
             return
           }
+          if (addField === 'fill') { layer = 'fill'; color = activeLayer.fillColor; if (addSize === 'auto') size = activeLayer.fillSize }
           mutate((prev) => [...prev, { x: p.x, y: p.y, size, color, layer, lay: activeLayerId }])
         }
         else mutate((prev) => prev.filter((_, i) => i !== hit)) // click existing stone in add mode = remove
@@ -3411,7 +3427,7 @@ export default function App() {
       drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones, vecIds: keepVecs ? [...selVecs] : [], vecs0: vectors.map((v) => ({ ...v })) }
       if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
     },
-    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, slopPx, touchNavigates, noteInputKind])
+    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, activeLayer, layerOpen, addSize, addField, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, slopPx, touchNavigates, noteInputKind])
   const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[]; stoneIds: Set<number>; stones0: Stone[] } | null>(null)
 
 
@@ -7536,6 +7552,15 @@ export default function App() {
             the options for whichever tool is live, plus its one-line how-to. */}
         <div className="toolbar" role="toolbar" aria-label="Tool options">
           <b className="tb-name">{toolName}</b>
+          {tool === 'add' && (
+            <label className="tb">Place as
+              <select value={addField} onChange={(e) => setAddField(e.target.value as typeof addField)}>
+                <option value="auto">Auto — match what I click into</option>
+                <option value="outline">Outline stone</option>
+                <option value="fill">Fill stone</option>
+              </select>
+            </label>
+          )}
           {/* Output belongs to BOTH freehand tools — finishPen() has always
               honoured penOut for a Draw stroke, but the control only showed
               for the Pen, so tracing an image by hand could only make stones. */}
