@@ -548,7 +548,7 @@ textarea {
 :focus-visible { outline: 2px solid #ffb56b; outline-offset: 3px; }
 .hint, .fontlist .empty, .iconlabels { color: #a6b1c5; font-size: 12px; }
 details.sec summary { color: #b0bbd0; }
-.panel-toggle { display: none; }
+.panel-toggle, .cut-quick { display: none; }
 .start-card { position: sticky; z-index: 4; left: 20px; top: 64px; width: min(480px, calc(100% - 40px)); margin: 20px; padding: 22px; background: #202737; border: 1px solid #52617b; border-radius: 14px; box-shadow: 0 8px 35px #0005; }
 .start-card h2 { margin: 0; font-size: 22px; color: #fff; }
 .start-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -567,6 +567,7 @@ details.sec summary { color: #b0bbd0; }
   /* no room for the save status beside the menus on a tablet */
   .recovery-dot { display: none; }
   .panel-toggle { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 12px; }
+  .cut-quick { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
   .app-body { position: relative; }
   .panel { display: none; position: absolute; z-index: 15; left: 0; top: 0; bottom: 0; width: min(340px, 92vw) !important; min-width: 0 !important; box-shadow: 12px 0 24px #0008; }
   .panel-open .panel { display: flex; }

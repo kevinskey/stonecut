@@ -5770,6 +5770,14 @@ export default function App() {
         menus={menus}
         right={<>
           <button className="panel-toggle" aria-expanded={panelOpen} onClick={() => setPanelOpen((v) => !v)}>Tools</button>
+          {/* Below 900 CSS px (a heavily zoomed desktop browser counts) the
+              sidebar, and the Cut button pinned in it, is behind "Tools" —
+              so Cut also lives up here. */}
+          <button
+            className="primary cut-quick"
+            disabled={sending}
+            onClick={() => { if (!cutCount || cutBlocked) { setWorkspace('produce'); setPanelOpen(true) } else void doSend() }}
+          >{sending ? 'Sending…' : !cutCount ? '⚡ Cut (no design yet)' : cutBlocked ? '⚠ Cut blocked — see why' : '⚡ Cut on Graphtec'}</button>
           <div className="wsw" role="group" aria-label="Workspace">
             {['all', 'design', 'prepare', 'produce'].map((mode) => (
               <button
