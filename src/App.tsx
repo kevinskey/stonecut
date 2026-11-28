@@ -7553,13 +7553,20 @@ export default function App() {
         <div className="toolbar" role="toolbar" aria-label="Tool options">
           <b className="tb-name">{toolName}</b>
           {tool === 'add' && (
-            <label className="tb">Place as
-              <select value={addField} onChange={(e) => setAddField(e.target.value as typeof addField)}>
-                <option value="auto">Auto — match what I click into</option>
-                <option value="outline">Outline stone</option>
-                <option value="fill">Fill stone</option>
-              </select>
-            </label>
+            <>
+              <span className="tb">Place as</span>
+              {/* chips, not a select: visible without opening anything, and
+                  the active choice reads at a glance */}
+              {([['auto', 'Auto'], ['outline', 'Outline'], ['fill', 'Fill']] as const).map(([v, lbl]) => (
+                <button
+                  key={v}
+                  className={`chip ${addField === v ? 'active' : ''}`}
+                  style={{ width: 'auto', margin: 0 }}
+                  title={v === 'auto' ? 'Match whatever field the click lands in' : `Always place ${v} stones`}
+                  onClick={() => setAddField(v)}
+                >{lbl}</button>
+              ))}
+            </>
           )}
           {/* Output belongs to BOTH freehand tools — finishPen() has always
               honoured penOut for a Draw stroke, but the control only showed
