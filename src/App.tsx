@@ -534,11 +534,15 @@ export default function App() {
   // stone would seat in, while the rest of the template was perfect. The
   // preview shows the safe zone and flags the edges a cut comes too close
   // to. A warning, never a block — a sheet on a tacky mat cuts fine at 0.
+  // Default ½″, not 1″ (changed 2026-11-28): a 12×12 sheet lost a 1″ band on
+  // every edge — a quarter of the sheet — and the rollers hold fine at ½″.
+  // Key is edgemin2: the old key was rewritten as "1" on every launch, so a
+  // stored 1 could not be told apart from a deliberate 1.
   const [edgeMinIn, setEdgeMinIn] = useState(() => {
-    const v = +(safeStorage.getItem('stonecut.edgemin') ?? 1)
-    return isFinite(v) && v >= 0 ? v : 1
+    const v = +(safeStorage.getItem('stonecut.edgemin2') ?? 0.5)
+    return isFinite(v) && v >= 0 ? v : 0.5
   })
-  useEffect(() => { safeStorage.setItem('stonecut.edgemin', String(edgeMinIn)) }, [edgeMinIn])
+  useEffect(() => { safeStorage.setItem('stonecut.edgemin2', String(edgeMinIn)) }, [edgeMinIn])
   // 'design' re-zeroes the job to its own bounding box (cut always starts at
   // the machine origin); 'artboard' keeps the stones where they sit on the
   // sheet, so what you positioned on the page is what gets cut.
