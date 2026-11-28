@@ -2957,6 +2957,106 @@ export default function App() {
     // with stones selected the panel is their master control
   }, [gap, fillGap, fillStyle, outlineDesign, outlineStyle, uniformRhythm, textMode, imgMode, shapeMode])
 
+  // Try every catalogue stone against the actual design and report what each
+  // one would do. The fill is not a lattice stamped over the shape — it reads
+  // the distance field pocket by pocket — so whether a stone "fits" a design
+  // cannot be computed from its diameter alone. The honest way to answer is
+  // to place it and look: bareFrac is the fraction of material left more than
+  // a beat from any stone, and 'partspine' stones are strokes too narrow to
+  // outline that fell back to a centre line. Both come straight from the
+  // placement run.
+  const [sizeAdvice, setSizeAdvice] = useState<{ size: string; stones: number; bare: number; spine: number }[] | null>(null)
+  const suggestStoneSize = useCallback(() => {
+    const els = new Set<number>()
+    for (const i of selection) { const el = stonesRef.current[i]?.el; if (el != null) els.add(el) }
+    const pool = [...(els.size ? els : new Set(Object.keys(elementsRef.current).map(Number)))]
+      .filter((e) => elementsRef.current[e])
+    if (!pool.length) { setStatus('Select a stoned design first — text, a traced image, or a shape'); return }
+    const rows: { size: string; stones: number; bare: number; spine: number }[] = []
+    for (const key of Object.keys(sizes)) {
+      let stones = 0, bare = 0, spine = 0, runs = 0
+      for (const e of pool) {
+        const r = elementsRef.current[e]
+        const L: Layer = { ...activeLayer, size: key, fillSize: key }
+        const scaled = r.contours.map((c) => c.map((q) => ({ x: q.x * r.sx, y: q.y * r.sy })))
+        debugStones.length = 0
+        const made = contoursToStones(scaled, r.mode, r.wholeWord, L)
+        stones += made.length
+        bare += bareFrac
+        spine += debugStones.filter((d) => d.cat === 'partspine').length / Math.max(1, made.length)
+        runs++
+      }
+      if (stones) rows.push({ size: key, stones, bare: bare / runs, spine: spine / runs })
+    }
+    if (!rows.length) { setStatus('No stone in the catalogue can render this design — it is too small'); return }
+    setSizeAdvice(rows)
+    // The pick: the BIGGEST stone that still renders the design. Bigger means
+    // fewer stones to set, a faster cut and more sparkle per stone; the limit
+    // is coverage, not taste.
+    const good = rows.filter((r) => r.bare <= 0.05 && r.spine <= 0.02)
+    const best = (good.length ? good : rows).sort((a, b) => (sizes[b.size].holeMm - sizes[a.size].holeMm))[0]
+    setStatus(`${best.size} is the largest stone this design still renders — ${best.stones} stones, ${Math.round(best.bare * 100)}% bare. Full comparison in the Stones panel.`)
+  }, [selection, sizes, activeLayer, contoursToStones])
+
+  // Resize EVERYTHING selected — stones from any number of elements, beads,
+  // loose stones and cut lines together. The handle-drag resize only exists
+  // for a single recipe element, so a whole multi-part design (a beaded
+  // outline plus its fills) had no resize at all. Scales positions about the
+  // selection's corner and keeps the stored geometry honest: bead contours
+  // and recipe sx/sy scale too, so Re-space at the new size re-stones with
+  // legal spacing instead of remembering the old footprint.
+  const resizeWholeSelection = useCallback(() => {
+    const stonesSel = [...selection]
+    if (!stonesSel.length && !selVecs.size) { setStatus('Select something to resize first'); return }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const i of stonesSel) { const st = stonesRef.current[i]; if (st) { minX = Math.min(minX, st.x); minY = Math.min(minY, st.y); maxX = Math.max(maxX, st.x); maxY = Math.max(maxY, st.y) } }
+    for (const v of vectors) if (selVecs.has(v.id)) { const b = vecBox(v); minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY) }
+    const w0 = maxX - minX
+    if (!isFinite(w0) || w0 <= 0) { setStatus('Nothing measurable selected'); return }
+    const raw = window.prompt(`Selection is ${w0.toFixed(0)} mm wide — new width in mm:`, w0.toFixed(0))
+    const newW = raw == null ? NaN : +raw
+    if (!Number.isFinite(newW) || newW < 5) { if (raw != null) setStatus('Enter a width of at least 5 mm'); return }
+    const f = newW / w0
+    pushUndo(stonesRef.current)
+    const selSet = new Set(stonesSel)
+    // which elements are selected WHOLE — their stored geometry scales too
+    const counts = new Map<number, number>(), picked = new Map<number, number>()
+    for (const st of stonesRef.current) if (st.el != null) counts.set(st.el, (counts.get(st.el) ?? 0) + 1)
+    for (const i of stonesSel) { const el = stonesRef.current[i]?.el; if (el != null) picked.set(el, (picked.get(el) ?? 0) + 1) }
+    const whole = new Set([...picked].filter(([el, n]) => n === counts.get(el)).map(([el]) => el))
+    const next = stonesRef.current.map((st, i) => selSet.has(i)
+      ? { ...st, x: minX + (st.x - minX) * f, y: minY + (st.y - minY) * f }
+      : st)
+    stonesRef.current = next
+    setStones(next)
+    if (selVecs.size) setVectors((prev) => prev.map((v) => selVecs.has(v.id)
+      ? { ...v, x: minX + (v.x - minX) * f, y: minY + (v.y - minY) * f, s: v.s * f }
+      : v))
+    setBeads((prev) => {
+      let changed = false
+      const out = { ...prev }
+      for (const el of whole) {
+        const b = out[el]
+        if (!b) continue
+        out[el] = { ...b, contours: b.contours.map((c) => c.map((q) => ({ x: minX + (q.x - minX) * f, y: minY + (q.y - minY) * f }))) }
+        changed = true
+      }
+      return changed ? out : prev
+    })
+    {
+      let changed = false
+      const out = { ...elementsRef.current }
+      for (const el of whole) {
+        const r = out[el]
+        if (!r) continue
+        out[el] = { ...r, sx: r.sx * f, sy: r.sy * f }
+        changed = true
+      }
+      if (changed) { elementsRef.current = out; setElements(out) }
+    }
+    setStatus(`Resized to ${newW.toFixed(0)} mm wide (×${f.toFixed(2)}). Spacing scaled with it — Re-space puts it back at the panel's pitch.`)
+  }, [selection, selVecs, vectors, pushUndo])
+
   const stoneSelectedVectors = useCallback((mode: 'bead' | StoneMode) => {
     const picked = vectors.filter((v) => selVecs.has(v.id))
     if (!picked.length) { setStatus('Select a line or shape on the board first (click it, or pick it in Vector cut)'); return }
@@ -5546,6 +5646,7 @@ export default function App() {
       'sep',
       { label: `Set selected to ${curSize}`, disabled: !hasSel, onClick: () => mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: curSize } : st))) },
       { label: 'Re-space selected — current size and spacing', disabled: !hasSel, onClick: respaceSelected },
+      { label: 'Resize selection…', disabled: !hasSel && !selVecs.size, onClick: resizeWholeSelection },
       'sep',
       { label: 'Clear all', onClick: clearAll, disabled: !hasStones && !pending },
     ] },
@@ -6157,6 +6258,12 @@ export default function App() {
           <button className={`primary${pendingText ? ' urgent' : ''}`} disabled={!textOutput || !textPreview} onClick={addTextOutput}>
             {addTextLabel}
           </button>
+          {!textOutput && textPreview && (
+            <p className="hint">
+              The text has no stones yet because no Output is chosen above.{' '}
+              <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }} onClick={() => setTextOutput('stones')}>💎 Make it rhinestones</button>
+            </p>
+          )}
           <details className="sec sub">
             <summary>Team names</summary>
             <div className="sec-body">
@@ -6264,7 +6371,13 @@ export default function App() {
                 <button
                   key={m}
                   className={`chip ${stoneMode === m ? 'active' : ''}`}
-                  onClick={() => { setTextMode(m); setImgMode(m); setShapeMode(m) }}
+                  onClick={() => {
+                    setTextMode(m); setImgMode(m); setShapeMode(m)
+                    // choosing outline/fill IS answering "what does this text
+                    // become" — leaving textOutput null here kept Add text
+                    // stones dead with no visible reason
+                    if (!textOutput) setTextOutput('stones')
+                  }}
                 >{label}</button>
               ))}
             </div>
@@ -6291,9 +6404,52 @@ export default function App() {
             </label>
           </div>
 
+          <div className="toolrow">
+            <button onClick={suggestStoneSize} title="Place every catalogue stone on this design and compare what each one gives">
+              Suggest a stone size
+            </button>
+            {sizeAdvice && <button style={{ flex: 'none', width: 'auto' }} onClick={() => setSizeAdvice(null)}>Hide</button>}
+          </div>
+          {sizeAdvice && (
+            <div className="sizeinfo">
+              <table className="bom">
+                <thead>
+                  <tr><th>Stone</th><th style={{ textAlign: 'right' }}>Stones</th><th style={{ textAlign: 'right' }}>Bare</th><th /></tr>
+                </thead>
+                <tbody>
+                  {sizeAdvice.map((r) => (
+                    <tr key={r.size}>
+                      <td>{r.size} · {sizes[r.size]?.holeMm} mm</td>
+                      <td style={{ textAlign: 'right' }}>{r.stones}</td>
+                      <td style={{ textAlign: 'right', color: r.bare > 0.05 ? '#e8d5a0' : undefined }}>{Math.round(r.bare * 100)}%</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {r.size !== curSize && (
+                          <button
+                            className="chip"
+                            onClick={() => { setLayerSize(activeLayerId, 'size', r.size); setLayerSize(activeLayerId, 'fillSize', r.size) }}
+                          >Use</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="hint">
+                Bare is how much of the design sits more than a beat from any stone — under 5% reads as solid on the
+                garment. The pick is the biggest stone that still renders it: fewer stones to set, a faster cut, more
+                sparkle each.
+              </p>
+            </div>
+          )}
           <button className={`primary${pendingText ? ' urgent' : ''}`} disabled={!textOutput || !textPreview} onClick={addTextOutput}>
             {addTextLabel}
           </button>
+          {!textOutput && textPreview && (
+            <p className="hint">
+              The text has no stones yet because no Output is chosen.{' '}
+              <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }} onClick={() => setTextOutput('stones')}>💎 Make it rhinestones</button>
+            </p>
+          )}
           {wantLines && (
             <p className="hint">Cut lines follow the letter outlines — vinyl lettering, a stencil, or a border around the stones.</p>
           )}
@@ -7731,6 +7887,7 @@ export default function App() {
                     { label: 'Flip vertical', onClick: () => run(() => flipSelection('v')) },
                     'sep',
                     { label: `Set selected to ${curSize}`, onClick: () => run(() => mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: curSize } : st)))) },
+                    { label: 'Resize selection…', onClick: () => run(resizeWholeSelection) },
                     { label: 'Re-space — current size and spacing', onClick: () => run(respaceSelected) },
                     { label: 'Delete selected stones', onClick: () => run(() => { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) }) },
                     ...(layers.length > 1 ? [
