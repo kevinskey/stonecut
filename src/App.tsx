@@ -1935,7 +1935,11 @@ export default function App() {
     try { safeStorage.removeItem('stonecut.view') } catch { /* ignore */ }
     fitSheet()
   }, [avail, fitSheet])
-  const drag = useRef<{ startX: number; startY: number; moved: boolean; orig: Stone[] } | null>(null)
+  // A selection can hold holes AND cut lines (text made as "Both", a logo with
+  // a weeding line); whichever kind the drag starts on, the other kind in the
+  // selection rides along. vecIds / vecs0 are the cut lines moving with a
+  // hole drag.
+  const drag = useRef<{ startX: number; startY: number; moved: boolean; orig: Stone[]; vecIds: number[]; vecs0: VecItem[] } | null>(null)
   // marquee: drag over empty canvas in Select mode to box-select stones
   // x1/y1 live in the ref too: mouseup must not depend on React having
   // rendered the last mousemove, or a quick drag selects with a stale box.
@@ -3309,7 +3313,11 @@ export default function App() {
           if (d < bestD) { bestD = d; bestV = v.id }
         }
         if (bestV != null) {
-          setSelection(new Set())
+          // Shift-click adds the line to whatever is selected, holes included;
+          // pressing on a line that is already selected drags the lot. Only a
+          // plain click on a new line starts a fresh, lines-only selection.
+          const keepStones = e.shiftKey || selVecs.has(bestV)
+          if (!keepStones) setSelection(new Set())
           let ids: number[]
           if (e.shiftKey) {
             const n = new Set(selVecs)
@@ -3322,7 +3330,7 @@ export default function App() {
             setSelVecs(new Set([bestV]))
             ids = [bestV]
           }
-          vecDrag.current = { ids, startX: p.x, startY: p.y, moved: false, orig: vectors.map((v) => ({ ...v })) }
+          vecDrag.current = { ids, startX: p.x, startY: p.y, moved: false, orig: vectors.map((v) => ({ ...v })), stoneIds: keepStones ? new Set(selection) : new Set(), stones0: stonesRef.current }
           if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
           return
         }
@@ -3352,7 +3360,8 @@ export default function App() {
           const areaEl = pickElementArea(p)
           if (areaEl != null) {
             const picked = stonesOfEl(areaEl)
-            setSelVecs(new Set())
+            const keepVecs = e.shiftKey || (picked.size > 0 && [...picked].every((i) => selection.has(i)))
+            if (!keepVecs) setSelVecs(new Set())
             setSelection((prev) => {
               if (e.shiftKey) {
                 const next = new Set(prev)
@@ -3367,7 +3376,7 @@ export default function App() {
               const L = layerOf(stonesRef.current[anchor])
               if (L !== activeLayerId) setActiveLayerId(L)
             }
-            drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones }
+            drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones, vecIds: keepVecs ? [...selVecs] : [], vecs0: vectors.map((v) => ({ ...v })) }
             if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
             return
           }
@@ -3376,7 +3385,10 @@ export default function App() {
         marqueeRef.current = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, additive: e.shiftKey }
         return
       }
-      setSelVecs(new Set())
+      // Shift-click adds to a selection that may hold cut lines; pressing on a
+      // hole that is already selected drags everything selected with it.
+      const keepVecs = e.shiftKey || selection.has(hit)
+      if (!keepVecs) setSelVecs(new Set())
       // Click selects the whole object the stone belongs to; Alt-click drills
       // in to the single stone (for hand repairs). Loose stones have no
       // element, so they always pick alone.
@@ -3396,11 +3408,11 @@ export default function App() {
         const L = layerOf(stones[hit])
         if (L !== activeLayerId) setActiveLayerId(L)
       }
-      drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones }
+      drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones, vecIds: keepVecs ? [...selVecs] : [], vecs0: vectors.map((v) => ({ ...v })) }
       if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
     },
     [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, layerOpen, addSize, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, slopPx, touchNavigates, noteInputKind])
-  const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[] } | null>(null)
+  const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[]; stoneIds: Set<number>; stones0: Stone[] } | null>(null)
 
 
   // The actual move logic. Called at most once per animation frame — raw
@@ -3557,10 +3569,18 @@ export default function App() {
             minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY)
             maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY)
           }
-          buildSnapTargets(new Set(vd.ids), new Set(), { minX, minY, maxX, maxY })
+          for (const i of vd.stoneIds) {
+            const st = vd.stones0[i]
+            if (!st) continue
+            const r = holeOf(st) / 2
+            minX = Math.min(minX, st.x - r); minY = Math.min(minY, st.y - r)
+            maxX = Math.max(maxX, st.x + r); maxY = Math.max(maxY, st.y + r)
+          }
+          buildSnapTargets(new Set(vd.ids), vd.stoneIds, { minX, minY, maxX, maxY })
         }
         const { dx: sdx, dy: sdy } = snapMove(dx, dy, e)
         setVectors(vd.orig.map((v) => (vd.ids.includes(v.id) ? { ...v, x: v.x + sdx, y: v.y + sdy } : v)))
+        if (vd.stoneIds.size) setStones(vd.stones0.map((s, i) => (vd.stoneIds.has(i) ? { ...s, x: s.x + sdx, y: s.y + sdy } : s)))
         return
       }
       if (!drag.current || tool !== 'select' || selection.size === 0) {
@@ -3591,11 +3611,19 @@ export default function App() {
           minX = Math.min(minX, st.x - r); minY = Math.min(minY, st.y - r)
           maxX = Math.max(maxX, st.x + r); maxY = Math.max(maxY, st.y + r)
         }
-        buildSnapTargets(new Set(), new Set(selection), { minX, minY, maxX, maxY })
+        for (const v of drag.current.vecs0) {
+          if (!drag.current.vecIds.includes(v.id)) continue
+          const b = vecBox(v)
+          minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY)
+          maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY)
+        }
+        buildSnapTargets(new Set(drag.current.vecIds), new Set(selection), { minX, minY, maxX, maxY })
       }
       const orig = drag.current.orig
       const { dx: sdx, dy: sdy } = snapMove(dx, dy, e)
       setStones(orig.map((s, i) => (selection.has(i) ? { ...s, x: s.x + sdx, y: s.y + sdy } : s)))
+      const { vecIds, vecs0 } = drag.current
+      if (vecIds.length) setVectors(vecs0.map((v) => (vecIds.includes(v.id) ? { ...v, x: v.x + sdx, y: v.y + sdy } : v)))
     },
     [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, snapMove, strokePush, slopPx])
   const moveEvtRef = useRef<{ clientX: number; clientY: number; altKey: boolean; shiftKey: boolean } | null>(null)
@@ -3854,6 +3882,9 @@ export default function App() {
         const step = e.shiftKey ? 5 : 0.5
         const [nx, ny] = nudge
         mutate((prev) => prev.map((s, i) => (selection.has(i) ? { ...s, x: s.x + nx * step, y: s.y + ny * step } : s)))
+        // cut lines selected alongside the holes nudge with them (one undo step:
+        // mutate's snapshot above was taken before this lands)
+        if (selVecs.size) setVectors((prev) => prev.map((v) => (selVecs.has(v.id) ? { ...v, x: v.x + nx * step, y: v.y + ny * step } : v)))
       } else if (nudge && selVecs.size) {
         e.preventDefault()
         const step = e.shiftKey ? 5 : 0.5
@@ -3868,6 +3899,7 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key === 'a') {
         e.preventDefault()
         setSelection(new Set(stones.flatMap((st, i) => (layerOpen(st) ? [i] : []))))
+        setSelVecs(new Set(vectors.filter((v) => layerOpen(v)).map((v) => v.id)))
       }
       if ((e.metaKey || e.ctrlKey) && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomAbout(zoomRef.current * 1.25) }
       if ((e.metaKey || e.ctrlKey) && e.key === '-') { e.preventDefault(); zoomAbout(zoomRef.current / 1.25) }
@@ -3888,7 +3920,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection, stones, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews, slopPx])
+  }, [selection, stones, vectors, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews, slopPx])
 
   // ---------- material presets ----------
   const preset = presets[presetIdx] ?? presets[0]
