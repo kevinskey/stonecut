@@ -2723,7 +2723,16 @@ export default function App() {
   const [penPts, setPenPts] = useState<BezAnchor[]>([])
   const penPtsRef = useRef(penPts)
   penPtsRef.current = penPts
-  const [penOut, setPenOut] = useState<'stones' | 'line' | 'both'>('stones')
+  // What the Pen and Draw tools make. Cut lines by default — this is a vector
+  // cutter as much as a rhinestone app — and the choice is remembered.
+  const [penOut, setPenOutRaw] = useState<'stones' | 'line' | 'both'>(() => {
+    const v = safeStorage.getItem('stonecut.penout')
+    return v === 'stones' || v === 'line' || v === 'both' ? v : 'line'
+  })
+  const setPenOut = (v: 'stones' | 'line' | 'both') => {
+    setPenOutRaw(v)
+    safeStorage.setItem('stonecut.penout', v)
+  }
   type PenMode = 'straight' | 'curve' | 'bezier'
   const [penMode, setPenMode] = useState<PenMode>(() => {
     const v = safeStorage.getItem('stonecut.penmode')
@@ -7425,8 +7434,8 @@ export default function App() {
           ['select', 'select', 'Select / move (V)', () => switchTool('select')],
           ['add', 'add', 'Add / erase a hole (A)', () => switchTool('add')],
           ['node', 'node', 'Edit nodes (N)', () => switchTool('node')],
-          ['pen', 'pen', 'Pen — path of stones or a cut line (P)', () => setTool('pen')],
-          ['draw', 'draw', 'Draw freehand — trace by hand into stones or a cut line (D)', () => switchTool('draw')],
+          ['pen', 'pen', 'Pen — a cut line or a path of holes (P)', () => setTool('pen')],
+          ['draw', 'draw', 'Draw freehand — trace by hand into a cut line or holes (D)', () => switchTool('draw')],
         ] as const).map(([id, icon, tip, run]) => (
           <button
             key={id}
@@ -7440,6 +7449,17 @@ export default function App() {
             <Icon name={icon} />
           </button>
         ))}
+        {/* What Pen and Draw make, right under them: the same setting as the
+            Output dropdown in the options bar, which only shows once one of
+            the two tools is already live. */}
+        <label className="railpick" title="What the Pen and Draw tools make: cut lines, rhinestone holes, or both">
+          <span>{penOut === 'line' ? 'Lines' : penOut === 'stones' ? 'Holes' : 'Both'}<i>▾</i></span>
+          <select aria-label="Pen and Draw make" value={penOut} onChange={(e) => setPenOut(e.target.value as typeof penOut)}>
+            <option value="line">Cut lines</option>
+            <option value="stones">Holes (stones along the path)</option>
+            <option value="both">Both</option>
+          </select>
+        </label>
         <div className="rail-sep" />
         {([
           ['text', 'Add text', () => openSection('Text', 'input')],
@@ -7491,8 +7511,8 @@ export default function App() {
             <>
               <label className="tb">Output
                 <select value={penOut} onChange={(e) => setPenOut(e.target.value as typeof penOut)}>
-                  <option value="stones">Stones along the path</option>
                   <option value="line">Cut line</option>
+                  <option value="stones">Holes (stones along the path)</option>
                   <option value="both">Both</option>
                 </select>
               </label>

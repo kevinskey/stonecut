@@ -541,6 +541,18 @@ textarea {
 .railbtn:hover:not(:disabled) { background: #232a39; color: #fff; }
 .railbtn.active { background: #3b5bd9; border-color: #3b5bd9; color: #fff; }
 .railbtn:disabled { opacity: .35; }
+/* Lines / Holes picker under the Pen and Draw buttons. The rail is too narrow
+   for a native select's own label, so a short one is drawn and the select
+   sits invisibly on top of it to take the click. */
+.railpick { position: relative; width: 40px; height: 22px; margin: 1px 0 0; flex: none; display: block; }
+.railpick > span {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2px;
+  border: 1px solid #313949; border-radius: 6px; background: #10131a;
+  color: #dfe6f3; font-size: 10px; font-weight: 600; line-height: 1;
+}
+.railpick > span i { font-style: normal; font-size: 8px; color: #8b96ab; }
+.railpick:hover > span { border-color: #3b5bd9; }
+.railpick select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .rail-sep { width: 26px; height: 1px; margin: 5px 0; background: #2d3545; }
 .toolbar .tb-name { color: #e6ecf7; font-size: 12px; margin-right: 4px; }
 
