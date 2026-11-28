@@ -6056,7 +6056,7 @@ export default function App() {
                     <span className="layer-count">{t?.stones ?? 0} stones{t?.lines ? ` · ${t.lines} line${t.lines === 1 ? '' : 's'}` : ''}</span>
                   </div>
                   <div className="layer-ctl">
-                    <label>Stones
+                    <label>Outline
                       <span className="pick">
                         {/* The Lrisy swatches hang off the colour square and
                             open on hover (focus-within covers keyboard and
@@ -6065,7 +6065,7 @@ export default function App() {
                         <span className="swatchpop" onClick={(e) => e.stopPropagation()}>
                           <input type="color" value={l.color} title="Outline stone color — hover for the Lrisy swatches" onChange={(e) => setLayerColor(l.id, 'color', e.target.value)} />
                           <span className="swatchmenu">
-                            <b>{l.name}</b> · stone colors
+                            <b>{l.name}</b> · outline colors
                             <Swatches value={l.color} onPick={(c) => setLayerColor(l.id, 'color', c)} />
                           </span>
                         </span>
