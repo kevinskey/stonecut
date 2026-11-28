@@ -85,19 +85,50 @@ export function classify(img: CanvasImageSource, iw: number, ih: number): { tran
 
 let sessionP: Promise<{ ort: typeof Ort; session: Ort.InferenceSession }> | null = null
 
+/**
+ * A bundled file as bytes. fetch() first; where it is refused (pages loaded
+ * from file://, as in the Mac App Store build) fall back to XMLHttpRequest,
+ * which the desktop shell does allow for the app's own files.
+ */
+async function loadBytes(url: string, what: string): Promise<ArrayBuffer> {
+  try {
+    const res = await fetch(url)
+    if (res.ok) return await res.arrayBuffer()
+    if (!url.startsWith('file:')) throw new Error(`the subject-finder ${what} did not load (${res.status})`)
+  } catch (e) {
+    if (!url.startsWith('file:')) throw e
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const fail = () => reject(new Error(`the subject-finder ${what} did not load`))
+    const x = new XMLHttpRequest()
+    x.open('GET', url)
+    x.responseType = 'arraybuffer'
+    // file:// answers with status 0 on success
+    x.onload = () => { const b = x.response as ArrayBuffer | null; if (b && b.byteLength > 0 && (x.status === 0 || x.status === 200)) resolve(b); else fail() }
+    x.onerror = fail
+    x.send()
+  })
+}
+
 function getSession() {
   if (!sessionP) {
     sessionP = (async () => {
-      const ort = await import('onnxruntime-web/wasm')
-      // The runtime's .wasm is emitted into /assets by the bundler (the
-      // library references it relative to its own module), so it is served
-      // by the app itself — never a CDN — and the offline builds work.
+      const [ort, { default: wasmUrl }] = await Promise.all([
+        import('onnxruntime-web/wasm'),
+        import('onnxruntime-web/ort-wasm-simd-threaded.wasm?url'),
+      ])
       // Threads need cross-origin isolation headers the site does not send,
       // and a 320 px network is a second or two on one thread anyway.
       ort.env.wasm.numThreads = 1
-      const res = await fetch(new URL('./models/u2netp.onnx', document.baseURI).href)
-      if (!res.ok) throw new Error(`the subject-finder model did not load (${res.status})`)
-      const session = await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ['wasm'] })
+      // Both files ship with the app (never a CDN) and are handed to the
+      // runtime as bytes rather than left for it to fetch: the Mac App Store
+      // build runs from file://, where fetch() is refused outright.
+      const [wasm, model] = await Promise.all([
+        loadBytes(new URL(wasmUrl, document.baseURI).href, 'runtime'),
+        loadBytes(new URL('./models/u2netp.onnx', document.baseURI).href, 'model'),
+      ])
+      ort.env.wasm.wasmBinary = wasm
+      const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] })
       return { ort, session }
     })()
     // a failed load (offline first run, blocked wasm) must not poison retries
