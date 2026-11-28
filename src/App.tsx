@@ -5308,7 +5308,7 @@ export default function App() {
   // ---------- right-click context menu on the canvas ----------
   // Right-click selects what's under the cursor (like any design app) and
   // offers the edit actions that make sense for it.
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; kind: 'vec' | 'stones' | 'empty' } | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; mm: Pt; kind: 'vec' | 'stones' | 'empty' } | null>(null)
   const onCanvasContext = useCallback((e: React.MouseEvent) => {
     // No right-click on a touchscreen, so everything reachable here must also
     // be reachable from the toolbar or a long-press elsewhere.
@@ -5323,7 +5323,7 @@ export default function App() {
         const el = stones[hit].el
         setSelection(el != null ? stonesOfEl(el) : new Set([hit]))
       }
-      setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'stones' })
+      setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'stones' })
       return
     }
     let bestV: number | null = null
@@ -5334,10 +5334,10 @@ export default function App() {
     }
     if (bestV != null) {
       if (!selVecs.has(bestV)) { setSelection(new Set()); setSelVecs(new Set([bestV])) }
-      setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'vec' })
+      setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'vec' })
       return
     }
-    setCtxMenu({ x: e.clientX, y: e.clientY, kind: 'empty' })
+    setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'empty' })
   }, [toMm, zoom, pickStone, selection, stones, stonesOfEl, vectors, selVecs, slopPx])
   useEffect(() => {
     if (!ctxMenu) return
@@ -7464,7 +7464,7 @@ export default function App() {
       <nav className="toolrail" aria-label="Tools">
         {([
           ['select', 'select', 'Select / move (V)', () => switchTool('select')],
-          ['add', 'add', 'Add / erase a hole (A)', () => switchTool('add')],
+          ['add', 'add', 'Add a hole (A) — click the board to place one, click a hole to erase it', () => switchTool('add')],
           ['node', 'node', 'Edit nodes (N)', () => switchTool('node')],
           ['pen', 'pen', 'Pen — a cut line or a path of holes (P)', () => setTool('pen')],
           ['draw', 'draw', 'Draw freehand — trace by hand into a cut line or holes (D)', () => switchTool('draw')],
@@ -8011,6 +8011,14 @@ export default function App() {
                           'sep' as const,
                         ]
                       : []),
+                    {
+                      label: `Add a hole here (${curSize})`,
+                      onClick: () => run(() => {
+                        mutate((prev) => [...prev, { x: ctxMenu.mm.x, y: ctxMenu.mm.y, size: curSize, layer: 'outline' as const, lay: activeLayerId }])
+                        setStatus(`Hole added at ${curSize} — the ⊕ Add / erase tool (A) keeps adding on every click`)
+                      }),
+                    },
+                    'sep',
                     { label: 'Insert graphic…', onClick: () => run(pickImageFile) },
                     { label: 'Insert cut file (SVG)…', onClick: () => run(importSvg) },
                     { label: 'Browse templates…', onClick: () => run(() => openSection('Templates')) },

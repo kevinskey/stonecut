@@ -12,8 +12,10 @@ export type IconName =
 const PATHS: Record<IconName, ReactElement> = {
   // arrow cursor
   select: <path d="M5 3l14 8.5-6.2 1.3L9.6 19z" />,
-  // circle with a plus: add / erase a hole
-  add: <><circle cx="12" cy="12" r="7.5" /><path d="M12 8.5v7M8.5 12h7" /></>,
+  // a stone with a plus beside it: add / erase a hole. The plain
+  // circle-with-plus read as a generic "add" and nobody connected it to
+  // placing holes.
+  add: <><circle cx="9.5" cy="14" r="5.5" /><circle cx="9.5" cy="14" r="1.2" fill="currentColor" stroke="none" /><path d="M17.5 5v6M14.5 8h6" strokeWidth="2" /></>,
   // path with square anchors: node editing
   node: <><path d="M4.5 17.5c5-10 10-10 15 0" /><rect x="2.5" y="15.5" width="4" height="4" /><rect x="17.5" y="15.5" width="4" height="4" /></>,
   // pen nib
