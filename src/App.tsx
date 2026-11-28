@@ -401,6 +401,9 @@ export default function App() {
     return want != null && layersRef.current.some((l) => l.id === want) ? want : layersRef.current[0].id
   })
   const [renamingLayer, setRenamingLayer] = useState<number | null>(null)
+  // Layers hold cut lines as well as stones, so a layer with no stones keeps
+  // its stone size / colour controls folded away until they are asked for.
+  const [stoneCtlOpen, setStoneCtlOpen] = useState<Set<number>>(new Set())
   const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0]
   useEffect(() => { if (!layers.some((l) => l.id === activeLayerId)) setActiveLayerId(layers[0].id) }, [layers, activeLayerId])
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers])
@@ -6033,12 +6036,18 @@ export default function App() {
         <Section
           title="Layers"
           defaultOpen
-          tip="Each layer has its own stone size, fill stone and colors, so one project can mix SS10 lettering with an SS16 border. New text, shapes, images and cut lines go on the highlighted layer. Click a layer to work on it — clicking an object on the board jumps to its layer."
+          tip="Layers hold stones, cut lines or both. A layer with stones has its own stone size, fill stone and colors, so one project can mix SS10 lettering with an SS16 border. New text, shapes, images and cut lines go on the highlighted layer. Click a layer to work on it — clicking an object on the board jumps to its layer."
         >
           <div className="layers">
             {layers.map((l) => {
               const t = layerTotals.get(l.id)
               const active = l.id === activeLayerId
+              const nStones = t?.stones ?? 0, nLines = t?.lines ?? 0
+              const showStoneCtl = nStones > 0 || stoneCtlOpen.has(l.id)
+              const tally = [
+                nStones ? `${nStones} stone${nStones === 1 ? '' : 's'}` : '',
+                nLines ? `${nLines} cut line${nLines === 1 ? '' : 's'}` : '',
+              ].filter(Boolean).join(' · ') || 'empty'
               return (
                 <div key={l.id} className={`layer${active ? ' active' : ''}${l.visible ? '' : ' hidden'}`} onClick={() => setActiveLayerId(l.id)}>
                   <div className="layer-head">
@@ -6053,9 +6062,13 @@ export default function App() {
                     ) : (
                       <span className="layer-name" title="Double-click to rename" onDoubleClick={() => setRenamingLayer(l.id)}>{l.name}</span>
                     )}
-                    <span className="layer-count">{t?.stones ?? 0} stones{t?.lines ? ` · ${t.lines} line${t.lines === 1 ? '' : 's'}` : ''}</span>
+                    <span className="layer-count">{tally}</span>
                   </div>
-                  <div className="layer-ctl">
+                  {!showStoneCtl && (
+                    <button className="layer-more" title="Set this layer's stone size and colors before adding rhinestones to it"
+                      onClick={(e) => { e.stopPropagation(); setStoneCtlOpen((prev) => new Set(prev).add(l.id)) }}>+ Stone settings</button>
+                  )}
+                  {showStoneCtl && <div className="layer-ctl">
                     <label>Outline
                       <span className="pick">
                         {/* The Lrisy swatches hang off the colour square and
@@ -6088,7 +6101,7 @@ export default function App() {
                         </select>
                       </span>
                     </label>
-                  </div>
+                  </div>}
                 </div>
               )
             })}

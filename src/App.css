@@ -612,6 +612,8 @@ details.sec summary { color: #b0bbd0; }
 .layer.active .layer-name { color: #fff; }
 input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .layer-count { flex: none; font-size: 11px; color: #8b96ab; }
+.layer-more { width: auto; margin: 4px 0 2px; padding: 2px 0; border: 0; background: none; color: #8b96ab; font-size: 11px; text-align: left; }
+.layer-more:hover { color: #c9d3e6; background: none; }
 /* Colour swatches hang off the colour square and open on hover. Kept in the
    flow of the layer card (position: relative on the square's wrapper) so the
    card does not grow when they open. focus-within keeps it reachable from the
