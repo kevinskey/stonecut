@@ -55,6 +55,7 @@
     "productName": "StoneCut",
     "files": [
       "dist/**",
+      "!dist/assets/heic-to-*",
       "electron/**"
     ],
     "directories": {

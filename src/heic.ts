@@ -53,6 +53,12 @@ export async function normaliseImageFile(file: File): Promise<File> {
   } catch {
     // no native HEIC codec here — fall through to the bundled decoder
   }
+  // The packaged Mac app deliberately ships WITHOUT the decoder (it is
+  // LGPL-3.0; package.json's build.files leaves the chunk out), so say so
+  // plainly instead of failing on a missing file.
+  if (typeof location !== 'undefined' && location.protocol === 'file:') {
+    throw new Error(`${file.name} is an iPhone HEIC photo, which the Mac app cannot open — export it as JPG or PNG (in Photos: File › Export) and try again.`)
+  }
   try {
     const { heicTo } = await import('heic-to')
     const blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 })
