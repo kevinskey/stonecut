@@ -648,6 +648,10 @@ export async function analyzeImage(
   file: File,
   imgWidthMm = 100,
   pitchMm = 4.2,
+  // Auto's photo path hands over a cut-out subject: every opaque pixel IS the
+  // design, however dark it is, so the dark-artwork branch below must not
+  // threshold the inside of a photograph into speckle.
+  forceAlphaKey = false,
 ): Promise<ImageAnalysis> {
   const img = await loadImage(file)
   const w = Math.min(256, Math.max(16, img.width))
@@ -694,7 +698,7 @@ export async function analyzeImage(
       opaqueN++
       if (lumOf(i) > 170) lightOpaque++
     }
-    const mostlyDark = opaqueN > 0 && lightOpaque / opaqueN < 0.5
+    const mostlyDark = !forceAlphaKey && opaqueN > 0 && lightOpaque / opaqueN < 0.5
     const share = lineworkShare(data, total, (i) => data[i * 4 + 3] >= 64)
     const linework = share >= 0.02 && share <= 0.35
     if (mostlyDark) {

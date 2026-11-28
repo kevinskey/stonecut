@@ -12,6 +12,13 @@ export default defineConfig({
     if (id.includes('fflate')) return 'zip-engine'
     if (id.includes('opentype.js')) return 'font-engine'
     if (id.includes('polygon-clipping')) return 'polygon-engine'
+    // Auto's subject finder and the HEIC decoder are megabytes each and only
+    // needed when a photo is actually processed. Returning null (no named
+    // group) leaves them in the lazy chunks of the dynamic imports that pull
+    // them in, instead of the vendor chunk every page load pays for. Naming a
+    // group for them instead drags Vite's import helper into it, and with it
+    // the whole chunk into the entry's preload list.
+    if (id.includes('onnxruntime') || id.includes('heic-to')) return null
     if (id.includes('node_modules')) return 'vendor'
     return null
   } }] } } } },

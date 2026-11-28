@@ -21,6 +21,7 @@ import { deleteFont, getFont, listFonts, saveFont } from './fontstore'
 import { DESIGN_EXT, ensureWritable, fsSupported, pickOpenHandle, pickSaveHandle, recallHandle, rememberHandle, writeHandle } from './filesys'
 import type { FSFileHandle } from './filesys'
 import { analyzeImage, imageToColorLayers, imageToCutContours, imageToRaster } from './image'
+import { looksHeic, normaliseImageFile } from './heic'
 import type { ColorLayer, ImageAnalysis } from './image'
 import { download, gpglTestShape, placementGuideHtml, stoneBom, toDXF, toSVG, workOrderHtml } from './export'
 import { clearPendingSave, flushPendingSave, pendingSaveName, saveFile } from './save-target'
@@ -774,6 +775,10 @@ export default function App() {
   // Has the operator asked for an automatic trace of this image? Until they
   // have, the import stays a backdrop and no stones are generated.
   const [traceArmed, setTraceArmed] = useState(false)
+  // Bumped by Auto to ask the live preview for a fresh run on an image that
+  // is ALREADY loaded with unchanged settings (nothing else in the preview
+  // effect's dependencies would change, so no preview would appear).
+  const [traceNonce, setTraceNonce] = useState(0)
   const [refOpacity, setRefOpacity] = useState(50)
   const [refAspect, setRefAspect] = useState(1) // natural height / width
   const [refPos, setRefPos] = useState<{ x: number; y: number } | null>(null) // mm; null centres it
@@ -1391,7 +1396,7 @@ export default function App() {
       }
     }, 350)
     return () => window.clearTimeout(t)
-  }, [imageFile, mcLayers, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, gap, fillGap,
+  }, [imageFile, traceNonce, mcLayers, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, gap, fillGap,
       outlineStyle, outlineDesign, uniformRhythm, fillStyle, fillSize, fillColor, pinPreviewBase])
 
   // ---------- generation ----------
@@ -4849,10 +4854,22 @@ export default function App() {
   // Load a raster file into the image pipeline: auto-pick settings that
   // make the artwork the design, so a light logo or transparent background
   // doesn't silently yield nothing. Shared by the file input and canvas drop.
-  const loadImageFile = useCallback(async (f: File) => {
+  // Every upload funnels through here, so this is also where an iPhone HEIC
+  // becomes a JPEG the rest of the app can decode. `silhouette` is Auto's
+  // photo path: the file is a cut-out subject and its whole opaque area is
+  // the design. Resolves to the file actually loaded, or null on failure.
+  const loadImageFile = useCallback(async (f0: File, opts?: { silhouette?: boolean }): Promise<File | null> => {
+    let f = f0
+    try {
+      if (await looksHeic(f0)) setStatus(`Converting ${f0.name} from HEIC…`)
+      f = await normaliseImageFile(f0)
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : `Could not read ${f0.name}`)
+      return null
+    }
     setImageFile(f)
     try {
-      const a = await analyzeImage(f, imgWidth, (sizes[curSize]?.holeMm ?? 3.4) + gap)
+      const a = await analyzeImage(f, imgWidth, (sizes[curSize]?.holeMm ?? 3.4) + gap, !!opts?.silhouette)
       setImgThreshold(a.threshold)
       setImgInvert(a.invert)
       setImgAlphaKey(a.alphaKey)
@@ -4882,13 +4899,68 @@ export default function App() {
         setStatus(`${f.name} — ${a.note}${detailNote}`)
       }
       // quiet text detection — an offer when it finds lettering, never a gate
-      void detectText(f, a.threshold).then((r) => {
+      // (a cut-out photo has no lettering worth offering to retype)
+      if (!opts?.silhouette) void detectText(f, a.threshold).then((r) => {
         if (r) { setImgOcr(r); setImgOcrText(r.text) }
       }).catch(() => {})
+      return f
     } catch (e) {
       setStatus(`Could not read ${f.name}${e instanceof Error && e.message ? ` — ${e.message}` : ''}`)
+      return null
     }
   }, [imgWidth, sizes, curSize, gap, applyStrokeStyle, suggestWidth])
+
+  // AUTO: any upload → a stone preview, no settings. Flat art and
+  // transparent-background art go straight to the trace that already handles
+  // them; a photograph first has its subject cut out on this machine
+  // (src/cutout.ts) and is then stoned as a silhouette. Nothing is committed:
+  // it ends at the same "Add N image stones" preview a manual trace does.
+  const [autoBusy, setAutoBusy] = useState(false)
+  const autoHoles = useCallback(async (picked?: File) => {
+    const src = picked ?? imageFile
+    if (!src) {
+      const inp = document.createElement('input')
+      inp.type = 'file'
+      inp.accept = 'image/*,.heic,.heif'
+      inp.onchange = () => { const f = inp.files?.[0]; if (f) void autoHolesRef.current(f) }
+      inp.click()
+      return
+    }
+    setAutoBusy(true)
+    try {
+      if (await looksHeic(src)) setStatus(`Auto: converting ${src.name} from HEIC…`)
+      const f = await normaliseImageFile(src)
+      setStatus('Auto: looking at the image…')
+      const { prepareForAuto } = await import('./cutout')
+      const cut = await prepareForAuto(f, (m) => setStatus(`Auto: ${m}`))
+      lastImageRef.current = null // a new task, not a re-trace of the last commit
+      const loaded = await loadImageFile(cut.file, { silhouette: cut.kind === 'cutout' })
+      if (!loaded) return
+      if (cut.kind === 'none') {
+        // A photo Auto cannot make sense of stays a tracing reference. Arming
+        // the trace here would stone the raw photograph: hundreds of speckle
+        // holes that look like a result and are not one.
+        setTraceArmed(false)
+        setImagePreview(null)
+        openSection('Image')
+        setStatus(`Auto could not use ${src.name}: ${cut.why}. It is on the board to trace over by hand — or try a photo with one clear subject against a plainer background.`)
+        return
+      }
+      setImgMode('both')
+      setTraceArmed(true)
+      setTraceNonce((n) => n + 1)
+      openSection('Image')
+      setStatus(cut.kind === 'cutout'
+        ? `Auto: subject found in ${src.name} — outline + fill preview is on the board. Press “Add image stones” to keep it, or change the stone size and width first.`
+        : `Auto: ${cut.why} — traced as it is. Press “Add image stones” to keep it.`)
+    } catch (e) {
+      setStatus(`Auto could not process ${src.name}${e instanceof Error && e.message ? ` — ${e.message}` : ''}`)
+    } finally {
+      setAutoBusy(false)
+    }
+  }, [imageFile, loadImageFile])
+  const autoHolesRef = useRef<(f?: File) => Promise<void>>(async () => {})
+  useEffect(() => { autoHolesRef.current = autoHoles })
 
   const openSection = useCallback((title: string, focusSel?: string) => {
     setWorkspace('all'); setPanelOpen(true)
@@ -4957,7 +5029,7 @@ export default function App() {
   const pickImageFile = useCallback(() => {
     const inp = document.createElement('input')
     inp.type = 'file'
-    inp.accept = 'image/*'
+    inp.accept = 'image/*,.heic,.heif'
     inp.onchange = () => {
       const f = inp.files?.[0]
       if (!f) return
@@ -5604,7 +5676,7 @@ export default function App() {
       }
       return
     }
-    if (f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name)) {
+    if (f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|hei[cf]|avif)$/i.test(f.name)) {
       // pin the preview near where it was dropped
       setPreviewBaseY(Math.max(10, Math.min(p.y, boardHmm - 30)))
       openSection('Image')
@@ -6703,13 +6775,19 @@ export default function App() {
           title="Image"
           tip="Artwork you import is a tracing reference first: it sits on the board under your design at the opacity you set, so you can draw over it with the Draw or Pen tool. Tracing it automatically — to cut lines or to stones — is a second step, and optional."
         >
-          <label className="filebtn">{imageFile?.name || 'Choose image (PNG/JPG/SVG) — or drop one on the board'}
-            <input type="file" accept="image/*" onChange={async (e) => {
+          <label className="filebtn">{imageFile?.name || 'Choose image (PNG/JPG/HEIC/SVG) — or drop one on the board'}
+            <input type="file" accept="image/*,.heic,.heif" onChange={async (e) => {
               const f = e.target.files?.[0] ?? null
               if (f) await loadImageFile(f)
               else setImageFile(null)
             }} />
           </label>
+          <button className="primary" disabled={autoBusy} style={{ width: '100%', marginBottom: 4 }}
+            title="Finds the subject of a photo on this computer (nothing is uploaded), removes the background and lays out outline + fill holes. Logos and flat art are traced as they are."
+            onClick={() => { void autoHoles() }}>
+            {autoBusy ? 'Auto is working…' : imageFile ? '✨ Auto — holes from this image' : '✨ Auto — pick a photo, get holes'}
+          </button>
+          <p className="hint" style={{ marginBottom: 8 }}>Works on photos (JPG, PNG, HEIC): the subject is found on this computer and nothing is uploaded. You get a preview first — nothing is added until you say so.</p>
           <button
             onClick={() => setTsbOpen((o) => !o)}
             style={{ width: '100%', marginBottom: 6 }}
