@@ -1997,6 +1997,22 @@ export default function App() {
     },
     [snapOn, zoom],
   )
+  // Shift while dragging a selection keeps the move level, plumb or at 45°
+  // from where it started. Snapping still works along the free axis.
+  const snapMove = useCallback(
+    (dx: number, dy: number, e: { altKey: boolean; shiftKey: boolean }): { dx: number; dy: number } => {
+      if (!e.shiftKey) return applySnap(dx, dy, e.altKey)
+      const k = Math.round(Math.atan2(dy, dx) / (Math.PI / 4))
+      if (k % 2 !== 0) {
+        applySnap(0, 0, true)
+        const m = (Math.abs(dx) + Math.abs(dy)) / 2
+        return { dx: Math.sign(dx) * m, dy: Math.sign(dy) * m }
+      }
+      if (k % 4 === 0) return { dx: applySnap(dx, 0, e.altKey).dx, dy: 0 }
+      return { dx: 0, dy: applySnap(0, dy, e.altKey).dy }
+    },
+    [applySnap],
+  )
 
   const toMm = useCallback(
     (e: { clientX: number; clientY: number }) => {
@@ -3531,7 +3547,7 @@ export default function App() {
           }
           buildSnapTargets(new Set(vd.ids), new Set(), { minX, minY, maxX, maxY })
         }
-        const { dx: sdx, dy: sdy } = applySnap(dx, dy, e.altKey)
+        const { dx: sdx, dy: sdy } = snapMove(dx, dy, e)
         setVectors(vd.orig.map((v) => (vd.ids.includes(v.id) ? { ...v, x: v.x + sdx, y: v.y + sdy } : v)))
         return
       }
@@ -3566,10 +3582,10 @@ export default function App() {
         buildSnapTargets(new Set(), new Set(selection), { minX, minY, maxX, maxY })
       }
       const orig = drag.current.orig
-      const { dx: sdx, dy: sdy } = applySnap(dx, dy, e.altKey)
+      const { dx: sdx, dy: sdy } = snapMove(dx, dy, e)
       setStones(orig.map((s, i) => (selection.has(i) ? { ...s, x: s.x + sdx, y: s.y + sdy } : s)))
     },
-    [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, applySnap, strokePush, slopPx])
+    [toMm, tool, selection, selVecs, pushUndo, pickStone, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, regenElement, holeOf, buildSnapTargets, snapMove, strokePush, slopPx])
   const moveEvtRef = useRef<{ clientX: number; clientY: number; altKey: boolean; shiftKey: boolean } | null>(null)
   const moveRafRef = useRef<number | null>(null)
   const onCanvasMove = useCallback((e: React.PointerEvent) => {
@@ -5580,7 +5596,7 @@ export default function App() {
   // options bar over the board, and the long form was burying the controls.
   const toolName = tool === 'select' ? 'Select / move' : tool === 'add' ? 'Add / erase' : tool === 'node' ? 'Nodes' : tool === 'draw' ? 'Draw' : 'Pen'
   const toolHelp = tool === 'select'
-    ? 'Click a hole to select it, drag to move. Shift-click adds to the selection, drag on empty board boxes a group. Double-click a design to grab all of it: drag its handles to resize (holes stay the same size, the count changes). Arrow keys nudge 0.5 mm (Shift: 5 mm), Delete removes.'
+    ? 'Click a hole to select it, drag to move. Hold Shift while dragging to keep the move straight. Shift-click adds to the selection, drag on empty board boxes a group. Double-click a design to grab all of it: drag its handles to resize (holes stay the same size, the count changes). Arrow keys nudge 0.5 mm (Shift: 5 mm), Delete removes.'
     : tool === 'add'
       ? 'Click empty board to add a hole; clicking an existing hole ERASES it. Switch to Select / move to drag holes.'
       : tool === 'node'
@@ -5941,6 +5957,7 @@ export default function App() {
           <table><tbody>
             <tr><td>Click</td><td>select a hole · drag to move</td></tr>
             <tr><td>Shift-click</td><td>add to the selection</td></tr>
+            <tr><td>Shift-drag</td><td>move straight: level, plumb or 45°</td></tr>
             <tr><td>Drag on board</td><td>box-select a group</td></tr>
             <tr><td>Double-click</td><td>select the whole design (shows resize handles)</td></tr>
             <tr><td>Arrows</td><td>nudge 0.5 mm · Shift: 5 mm</td></tr>
