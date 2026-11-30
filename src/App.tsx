@@ -5554,7 +5554,16 @@ export default function App() {
   // Pathfinder on the selected cut-line objects (back-most = keeper for
   // Minus Front). Result replaces the operands as one new object.
   const pathfinder = useCallback((op: BoolOp) => {
-    const ops = vectors.filter((v) => selVecs.has(v.id))
+    // Operands in TRUE PAINT ORDER (layer stack, then array position), so
+    // "Minus front" subtracts what is visually in front from what is
+    // visually behind. Array order alone stopped matching the board once
+    // layers gained a stack — a circle sitting on a higher layer is in
+    // front however early it appears in the array.
+    const ops = vectors
+      .filter((v) => selVecs.has(v.id))
+      .map((v, i) => ({ v, i }))
+      .sort((p2, q2) => (layerRank.get(layerOf(p2.v)) ?? 0) - (layerRank.get(layerOf(q2.v)) ?? 0) || p2.i - q2.i)
+      .map((e) => e.v)
     if (!ops.length || (op !== 'union' && ops.length < 2)) { setStatus(op === 'union' ? 'Select a cut-line object first' : 'Select two or more cut-line objects (shift-click)'); return }
     // union = WELD: trapped slag holes are dropped, counters survive
     const result = op === 'union' ? weldPaths(ops.map(vecPaths)) : booleanPaths(op, ops.map(vecPaths))
@@ -5574,7 +5583,7 @@ export default function App() {
     mutateVectors((prev) => { const rest = prev.filter((v) => !selVecs.has(v.id)); const idx = Math.min(at, rest.length); return [...rest.slice(0, idx), item, ...rest.slice(idx)] })
     setSelVecs(new Set([id]))
     setStatus(`${names[op]}: ${result.length} cut line${result.length === 1 ? '' : 's'}`)
-  }, [vectors, selVecs, mutateVectors])
+  }, [vectors, selVecs, mutateVectors, layerRank])
   // Offset / inset selected cut-line objects (Inkscape ⌘( / ⌘)): grow or
   // shrink each object's boundary by `offsetMm`. Each object offsets
   // independently and is replaced in place; Undo restores the original.
@@ -7515,6 +7524,13 @@ export default function App() {
                 onClick={releaseHoles}
               >
                 Release holes
+              </button>
+              <button
+                disabled={selVecs.size < 2}
+                title="Punch the front shape out of the one behind it — the hole becomes real (Illustrator's Minus Front)"
+                onClick={() => pathfinder('difference')}
+              >
+                Minus front — punch a hole
               </button>
             </div>
           )}
