@@ -4469,9 +4469,24 @@ export default function App() {
     safeStorage.setItem('stonecut.prhandle', handle)
     setPrBusy(true)
     try {
-      const r = await fetch(`/pr-api/products/${encodeURIComponent(handle)}.json`)
-      if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 429 ? ' — their store rate-limited us, wait a minute' : ''}`)
-      const data = await r.json()
+      // quotes cache 6h per product — the proxy caches too, but a stale
+      // local copy still answers if their store rate-limits the droplet
+      const cacheKey = `stonecut.prq.${handle}`
+      let data: { product?: { title?: string; variants?: { id: number; title: string; price: string }[] } } | null = null
+      try {
+        const c = JSON.parse(safeStorage.getItem(cacheKey) || 'null')
+        if (c && Date.now() - c.ts < 6 * 3600e3) data = c.data
+      } catch { /* bad cache: refetch */ }
+      if (!data) {
+        const r = await fetch(`/pr-api/products/${encodeURIComponent(handle)}.json`)
+        if (r.ok) {
+          data = await r.json()
+          safeStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }))
+        } else {
+          try { const c = JSON.parse(safeStorage.getItem(cacheKey) || 'null'); if (c) { data = c.data; setStatus('Their store rate-limited us — showing prices cached earlier') } } catch { /* no stale copy */ }
+          if (!data) throw new Error(`HTTP ${r.status}${r.status === 429 ? ' — their store rate-limited us, try again in a couple of minutes' : ''}`)
+        }
+      }
       const variants: { id: number; title: string; price: string }[] = data.product?.variants ?? []
       const bySize = new Map<string, number>()
       for (const row of bom) bySize.set(row.size, (bySize.get(row.size) ?? 0) + row.n)
