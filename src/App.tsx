@@ -3583,9 +3583,12 @@ export default function App() {
         const vert = rz.handle.includes('n') || rz.handle.includes('s')
         let fx = horiz ? Math.abs(p.x - ax) / w0 : 1
         let fy = vert ? Math.abs(p.y - ay) / h0 : 1
-        // corners keep proportions; Shift sets the aspect free (the engine
-        // regenerates from the scaled vectors, so stretching stays legal)
-        if (horiz && vert && !e.shiftKey) fx = fy = (fx + fy) / 2
+        // Shift CONSTRAINS proportions (the convention Doc expects from
+        // every design app); corners are proportional anyway, side handles
+        // stretch one axis unless Shift locks them to uniform. Stretching
+        // stays legal — the engine regenerates from the scaled vectors.
+        if (horiz && vert) fx = fy = e.shiftKey ? Math.max(fx, fy) : (fx + fy) / 2
+        else if (e.shiftKey) fx = fy = horiz ? fx : fy
         fx = Math.max(fx, 5 / w0)
         fy = Math.max(fy, 5 / h0)
         rz.fx = fx; rz.fy = fy
@@ -3623,13 +3626,15 @@ export default function App() {
         const ay = vr.handle.includes('n') ? b.maxY : b.minY
         const horiz = vr.handle.includes('e') || vr.handle.includes('w')
         const vert = vr.handle.includes('n') || vr.handle.includes('s')
-        // side handles stretch ONE axis; corners stay proportional unless
-        // Shift frees the aspect. VecItem has a single scale, so the x/y
+        // Side handles stretch ONE axis; corners stay proportional, and
+        // Shift CONSTRAINS (never frees) — on a side handle it locks the
+        // drag to uniform scale. VecItem has a single scale, so the x/y
         // ratio is baked into the base points — recomputed from vr.orig
         // every move, so nothing compounds.
         let fx = horiz ? Math.abs(p.x - ax) / w0 : 1
         let fy = vert ? Math.abs(p.y - ay) / h0 : 1
-        if (horiz && vert && !e.shiftKey) fx = fy = (fx + fy) / 2
+        if (horiz && vert) fx = fy = e.shiftKey ? Math.max(fx, fy) : (fx + fy) / 2
+        else if (e.shiftKey) fx = fy = horiz ? fx : fy
         fx = Math.max(fx, 5 / w0)
         fy = Math.max(fy, 5 / h0)
         const rx = fx / fy
