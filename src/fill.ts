@@ -3663,6 +3663,85 @@ export function fillStones(
     return true
   }
 
+  // Bead the skeleton as ORDERED chains (endpoints first, leftover loops
+  // after), stepping at the rhythm — even spacing by construction. Shared
+  // by MONO-RUN fill and the narrow-stroke rescue.
+  const beadSkeleton = (win: (i: number) => boolean): number => {
+    const skel2 = skeletonize(grid.bin, w, h)
+    const seen2 = new Uint8Array(w * h)
+    const nbrs2 = (i2: number): number[] => {
+      const x = i2 % w, y = (i2 - x) / w
+      const o2: number[] = []
+      for (let dy2 = -1; dy2 <= 1; dy2++)
+        for (let dx2 = -1; dx2 <= 1; dx2++) {
+          if (!dx2 && !dy2) continue
+          const xx = x + dx2, yy = y + dy2
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+          const j2 = yy * w + xx
+          if (skel2[j2]) o2.push(j2)
+        }
+      return o2
+    }
+    const walk2 = (start: number): number[] => {
+      const chain: number[] = []
+      let cur = start
+      let prev = -1
+      while (cur >= 0 && !seen2[cur]) {
+        seen2[cur] = 1
+        chain.push(cur)
+        const nx = nbrs2(cur).filter((j2) => j2 !== prev && !seen2[j2])
+        prev = cur
+        cur = nx.length ? nx[0] : -1
+      }
+      return chain
+    }
+    const chains2: number[][] = []
+    for (let i2 = 0; i2 < w * h; i2++)
+      if (skel2[i2] && !seen2[i2] && nbrs2(i2).length === 1) chains2.push(walk2(i2))
+    for (let i2 = 0; i2 < w * h; i2++)
+      if (skel2[i2] && !seen2[i2]) chains2.push(walk2(i2)) // closed loops
+    let placed2 = 0
+    for (const chain of chains2) {
+      let acc = rhythm // a chain's first legal pixel is immediately eligible
+      let px0 = -1, py0 = -1
+      for (const i2 of chain) {
+        const x = i2 % w, y = (i2 - x) / w
+        if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
+        px0 = x; py0 = y
+        if (acc < rhythm) continue
+        if (!win(i2)) continue
+        const q = { x: toMmX(x), y: toMmY(y) }
+        if (!clearOfOutline(q)) continue
+        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
+        if (!idx.canPlace(q)) continue
+        idx.add(q)
+        out.push(q)
+        placed2++
+        acc = 0
+      }
+    }
+    return placed2
+  }
+
+  // MONO-RUN FILL. When the artwork's typical stroke cannot hold two clean
+  // rows (width p90 under ~1.9 stones), mixing lattice islands, centered
+  // rows and rescue beads reads as clumps-and-gaps ("this is dense fill").
+  // Script lettering at stroke ≈ stone width wants ONE mechanism: a single
+  // continuous bead run along every stroke's skeleton. Wide art never
+  // enters — its p90 fails the test and the normal machinery runs.
+  if (!fixedPts.length) {
+    const ds2: number[] = []
+    for (let i = 0; i < w * h; i++) if (grid.bin[i]) ds2.push(dt[i])
+    ds2.sort((a, b) => a - b)
+    const p90w = ds2.length ? (ds2[Math.floor(ds2.length * 0.9)] * 2) / pxPerMm : 0
+    if (ds2.length && p90w < holeMm * 1.9) {
+      const placed = beadSkeleton((i2) => dt[i2] >= 0.8)
+      if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SC_DBG)
+        console.error(`mono-run: p90w=${p90w.toFixed(2)} placed=${placed}`)
+      return out
+    }
+  }
+
   // bounds of everything a stone could occupy
   let minX = w
   let maxX = -1
@@ -4449,64 +4528,11 @@ export function fillStones(
   // script. The medial test keeps this off the edge bands of wide areas —
   // a candidate must be a local dt maximum, i.e. ON the stroke's spine.
   if (!fixedPts.length) {
-    const relaxPx = 0.8 // px: any real material — hairline tails run under 0.3mm
-    const skel2 = skeletonize(grid.bin, w, h)
-    // Walk the skeleton as ORDERED chains (endpoints first, leftover loops
-    // after) and step along each at the rhythm — greedy scatter over the
-    // same pixels placed clumps and gaps ("fill didnt work well").
-    const seen2 = new Uint8Array(w * h)
-    const nbrs2 = (i2: number): number[] => {
-      const x = i2 % w, y = (i2 - x) / w
-      const o2: number[] = []
-      for (let dy2 = -1; dy2 <= 1; dy2++)
-        for (let dx2 = -1; dx2 <= 1; dx2++) {
-          if (!dx2 && !dy2) continue
-          const xx = x + dx2, yy = y + dy2
-          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
-          const j2 = yy * w + xx
-          if (skel2[j2]) o2.push(j2)
-        }
-      return o2
-    }
-    const walk2 = (start: number): number[] => {
-      const chain: number[] = []
-      let cur = start
-      let prev = -1
-      while (cur >= 0 && !seen2[cur]) {
-        seen2[cur] = 1
-        chain.push(cur)
-        const nx = nbrs2(cur).filter((j2) => j2 !== prev && !seen2[j2])
-        prev = cur
-        cur = nx.length ? nx[0] : -1
-      }
-      return chain
-    }
-    const chains2: number[][] = []
-    for (let i2 = 0; i2 < w * h; i2++)
-      if (skel2[i2] && !seen2[i2] && nbrs2(i2).length === 1) chains2.push(walk2(i2))
-    for (let i2 = 0; i2 < w * h; i2++)
-      if (skel2[i2] && !seen2[i2]) chains2.push(walk2(i2)) // closed loops
-    let placed2 = 0
-    for (const chain of chains2) {
-      let acc = rhythm // a chain's first legal pixel is immediately eligible
-      let px0 = -1, py0 = -1
-      for (const i2 of chain) {
-        const x = i2 % w, y = (i2 - x) / w
-        if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
-        px0 = x; py0 = y
-        if (acc < rhythm) continue
-        if (!(dt[i2] >= relaxPx && dt[i2] < minPx)) continue
-        const q = { x: toMmX(x), y: toMmY(y) }
-        if (!clearOfOutline(q)) continue
-        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
-        if (!idx.canPlace(q)) continue
-        idx.add(q)
-        out.push(q)
-        placed2++
-        acc = 0
-      }
-    }
-    if (FDBG) console.error(`rescue: chains=${chains2.length} placed=${placed2}`)
+    // NARROW-STROKE RESCUE: strokes narrower than the inset never became
+    // fill components and sat bare — bead their skeleton (shared walker,
+    // even stepping; the dt < inset window keeps it off wide areas)
+    const placed = beadSkeleton((i2) => dt[i2] >= 0.8 && dt[i2] < minPx)
+    if (FDBG) console.error(`rescue: placed=${placed}`)
   }
 
   // Law fill: everything placed deterministically above — no relaxation,
