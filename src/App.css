@@ -604,9 +604,9 @@ details.sec summary { color: #b0bbd0; }
 .statusbar .pending-bar input { padding: 4px 6px; }
 
 /* Layers panel */
-.layers { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.layers { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 6px; }
 .layer {
-  padding: 6px 8px 4px;
+  padding: 3px 6px 2px;
   border: 1px solid #2b3240;
   border-radius: 8px;
   background: #1d2230;
@@ -616,15 +616,15 @@ details.sec summary { color: #b0bbd0; }
 .layer.hidden { opacity: 0.55; }
 .layer-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .laybtn {
-  width: 26px; height: 24px; padding: 0; flex: none; margin: 0;
-  font-size: 13px; line-height: 1; border-radius: 6px;
+  width: 20px; height: 18px; padding: 0; flex: none; margin: 0;
+  font-size: 11px; line-height: 1; border-radius: 5px;
 }
 .laybtn.off, .laybtn.on { color: #f0b95e; border-color: #4a3f22; }
-.layer-name { flex: 1; min-width: 0; font-weight: 600; color: #e8edf7; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name { flex: 1; min-width: 0; font-weight: 600; color: #e8edf7; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layer.active .layer-name { color: #fff; }
 input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
-.layer-count { flex: none; font-size: 11px; color: #8b96ab; }
-.layer-more { width: auto; margin: 4px 0 2px; padding: 2px 0; border: 0; background: none; color: #8b96ab; font-size: 11px; text-align: left; }
+.layer-count { flex: none; font-size: 10px; color: #8b96ab; }
+.layer-more { width: auto; margin: 1px 0; padding: 1px 0; border: 0; background: none; color: #8b96ab; font-size: 10px; text-align: left; }
 .layer-more:hover { color: #c9d3e6; background: none; }
 /* Colour swatches hang off the colour square and open on hover. Kept in the
    flow of the layer card (position: relative on the square's wrapper) so the
@@ -658,7 +658,7 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
 .swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
 
-.layer-ctl { display: flex; gap: 8px; margin-top: 4px; position: relative; }
+.layer-ctl { display: flex; gap: 6px; margin-top: 2px; position: relative; }
 
 /* Outline and fill as two groups inside one Stones panel: a hairline box and
    a small caps heading, so each set of controls is obviously about one of
@@ -685,10 +685,11 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .stonegroup.off { opacity: 0.45; }
 .stonegroup.off .stonegroup-head::after { content: ' — off'; color: #6c7690; }
 .stonegroup label:last-child { margin-bottom: 6px; }
-.layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 4px; }
-.layer-ctl .pick { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
-.layer-ctl .pick input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid #313949; border-radius: 6px; background: #10131a; flex: none; }
-.layer-ctl .pick select { margin-top: 0; min-width: 0; }
+/* label text and its controls share ONE line — the stacked rows doubled every card's height */
+.layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 2px; display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.layer-ctl .pick { display: flex; align-items: center; gap: 3px; margin-top: 0; flex: 1; min-width: 0; }
+.layer-ctl .pick input[type="color"] { width: 20px; height: 20px; padding: 0; border: 1px solid #313949; border-radius: 5px; background: #10131a; flex: none; }
+.layer-ctl .pick select { margin-top: 0; min-width: 0; padding: 2px 4px; font-size: 11px; }
 
 /* inline "adding to layer" size row (Text / Shapes / Image) */
 .layerrow .grid2 { margin-top: 6px; }
