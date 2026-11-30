@@ -376,6 +376,8 @@ export default function App() {
   const [selVecs, setSelVecs] = useState<Set<number>>(() => new Set())
   const selVecsRef = useRef(selVecs)
   selVecsRef.current = selVecs
+  // cmd-G / shift-cmd-G reach handlers declared further down the component
+  const keyActionsRef = useRef<{ group: () => void; ungroup: () => void; ungroupElement: () => void }>({ group: () => {}, ungroup: () => {}, ungroupElement: () => {} })
   const [gap, setGap] = useState(initialDesign?.context?.gap ?? 0.8) // min edge-to-edge gap between holes, mm
   // Fill spacing is its OWN control, but follows the outline's until it is
   // set: a dense fill under an open outline is a real design, and so is one
@@ -4026,6 +4028,13 @@ export default function App() {
         const [nx, ny] = nudge
         mutateVectors((prev) => prev.map((v) => (selVecs.has(v.id) ? { ...v, x: v.x + nx * step, y: v.y + ny * step } : v)))
       }
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'g' || e.key === 'G')) {
+        e.preventDefault()
+        const ka = keyActionsRef.current
+        if (e.shiftKey) { if (selVecs.size) ka.ungroup(); else ka.ungroupElement() }
+        else ka.group()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
         if (e.shiftKey) redo()
@@ -4795,6 +4804,53 @@ export default function App() {
   // Put a set of mm polylines on the board as a cut-line item. Closed shapes
   // get their last point joined back to the first so the blade finishes the
   // loop. `at` is the top-left in board mm; default is below the design.
+  // CMD-G GROUP. Selected cut-line objects merge into ONE object — their
+  // subpaths concatenated, geometry untouched — and Ungroup splits it back.
+  // Selected stones spanning several designs merge into one ELEMENT so they
+  // pick up and move as a unit (their per-design resize recipes retire).
+  const groupSelection = useCallback(() => {
+    if (selVecs.size >= 2) {
+      const ops = vectors.filter((v) => selVecs.has(v.id))
+      const paths = ops.flatMap(vecPaths)
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (const pl of paths) for (const q of pl) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y) }
+      if (!isFinite(minX)) return
+      const first = ops[0]
+      const longName = `Group (${ops.map((o) => o.name).join(', ')})`
+      const item: VecItem = {
+        id: vecSeq.current++,
+        name: longName.length > 48 ? `${longName.slice(0, 45)}…` : longName,
+        base: paths.map((pl) => pl.map((q) => ({ x: q.x - minX, y: q.y - minY }))),
+        baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1,
+        ...(first.fill ? { fill: first.fill } : {}), ...(first.stroke ? { stroke: first.stroke } : {}),
+        ...(first.strokeW ? { strokeW: first.strokeW } : {}), ...(first.lay != null ? { lay: first.lay } : {}),
+      }
+      const at = vectors.findIndex((v) => selVecs.has(v.id))
+      mutateVectors((prev) => { const rest = prev.filter((v) => !selVecs.has(v.id)); const idx2 = Math.min(at, rest.length); return [...rest.slice(0, idx2), item, ...rest.slice(idx2)] })
+      setSelVecs(new Set([item.id]))
+      setStatus(`Grouped ${ops.length} objects into one — Ungroup splits it back`)
+      return
+    }
+    if (selection.size) {
+      const counts = new Map<number, number>()
+      const picked = new Map<number, number>()
+      for (const st of stonesRef.current) if (st.el != null) counts.set(st.el, (counts.get(st.el) ?? 0) + 1)
+      for (const i of selection) { const el = stonesRef.current[i]?.el; if (el != null) picked.set(el, (picked.get(el) ?? 0) + 1) }
+      const el = nextEl()
+      pushUndo(stonesRef.current)
+      const next = stonesRef.current.map((st, i) => (selection.has(i) ? { ...st, el } : st))
+      stonesRef.current = next
+      setStones(next)
+      // recipes retire only for designs absorbed WHOLE; a partly-grouped
+      // design keeps its recipe for the stones left behind
+      const absorbed = [...picked].filter(([e, n]) => n === counts.get(e)).map(([e]) => e)
+      if (absorbed.length) setElements((prev) => { const n = { ...prev }; for (const e of absorbed) delete n[e]; return n })
+      setStatus(`Grouped ${selection.size} stones into one design — double-click picks it up whole`)
+      return
+    }
+    setStatus('Select objects first — shift-click or drag a box, then ⌘G groups them')
+  }, [vectors, selVecs, selection, mutateVectors, nextEl, pushUndo])
+
   // RELEASE HOLES: split each selected object into its outer outline(s) and
   // its interior holes as SEPARATE objects — "ungroup outlines from fills".
   // Stoning the released outline then fills the whole silhouette solid; the
@@ -5588,6 +5644,7 @@ export default function App() {
     setSelection(new Set())
     setStatus(`Ungrouped into ${groups.length} letter elements — double-click a letter to select it`)
   }, [selectedEl, stones, beads, pushUndo, nextEl])
+  keyActionsRef.current = { group: groupSelection, ungroup, ungroupElement }
 
   const alignCount = alignObjs.length
 
@@ -6038,6 +6095,7 @@ export default function App() {
       { label: 'Distribute horizontally', disabled: alignCount < 3, onClick: () => distributeSelected('x', 'centers') },
       { label: 'Distribute vertically', disabled: alignCount < 3, onClick: () => distributeSelected('y', 'centers') },
       'sep',
+      { label: 'Group selection', shortcut: '⌘G', disabled: selVecs.size < 2 && !selection.size, onClick: groupSelection },
       { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: ungroup },
       { label: 'Simplify path — light', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.1) },
       { label: 'Simplify path — medium', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.25) },
