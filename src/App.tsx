@@ -2537,6 +2537,17 @@ export default function App() {
       return next
     })
   }, [updateLayer])
+  // Right-click: "New layer from selection" — create the layer and move the
+  // selected stones / cut lines onto it in one gesture.
+  const newLayerFromSelection = useCallback(() => {
+    if (!selection.size && !selVecs.size) return
+    const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
+    const id = nextLayerId(layersRef.current)
+    const l = makeLayer(id, nextLayerName(layersRef.current), from)
+    setLayers((prev) => [...prev, l])
+    layersRef.current = [...layersRef.current, l] // the move reads the ref this same tick
+    moveSelectionToLayer(id)
+  }, [activeLayerId, moveSelectionToLayer, selection, selVecs])
   const addLayer = useCallback(() => {
     const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
     const id = nextLayerId(layersRef.current)
@@ -8249,6 +8260,8 @@ export default function App() {
                   { label: 'Stone as a shape — fill only', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('fill')) },
                   'sep',
                   { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: () => run(ungroup) },
+                  'sep',
+                  { label: 'New layer from selection', disabled: !selVecs.size, onClick: () => run(newLayerFromSelection) },
                   ...(layers.length > 1 ? [
                     'sep' as const,
                     ...layers.filter((l) => l.id !== activeLayerId).map((l) => ({
@@ -8283,6 +8296,8 @@ export default function App() {
                     { label: 'Resize selection…', onClick: () => run(resizeWholeSelection) },
                     { label: 'Re-space — current size and spacing', onClick: () => run(respaceSelected) },
                     { label: 'Delete selected stones', onClick: () => run(() => { mutate((prev) => prev.filter((_, i) => !selection.has(i))); setSelection(new Set()) }) },
+                    'sep',
+                    { label: 'New layer from selection', disabled: !selection.size, onClick: () => run(newLayerFromSelection) },
                     ...(layers.length > 1 ? [
                       'sep' as const,
                       ...layers.filter((l) => l.id !== activeLayerId).map((l) => ({
