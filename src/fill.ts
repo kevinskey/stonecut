@@ -4703,10 +4703,15 @@ export function fillStones(
   // script. The medial test keeps this off the edge bands of wide areas —
   // a candidate must be a local dt maximum, i.e. ON the stroke's spine.
   if (!fixedPts.length) {
-    // NARROW-STROKE RESCUE: strokes narrower than the inset never became
-    // fill components and sat bare — bead their skeleton (shared walker,
-    // even stepping; the dt < inset window keeps it off wide areas)
-    const placed = beadSkeleton((i2) => dt[i2] >= 0.3 && dt[i2] < minPx)
+    // RESCUE: bead the FULL skeleton wherever the lattice left a hole.
+    // The old dt < inset window kept this off wide areas but also off the
+    // MIDDLE of tapering limbs — a hand-drawn star's arms were too wide
+    // for the window and too narrow for the lattice's phase, so each arm
+    // went bare ("DENSE FILL ON A HAND DRAWN ELEMENTS"). The walker's own
+    // proximity check (no bead within 0.85 rhythms of an existing stone)
+    // is the correct wide-area guard: lattice-served regions reject every
+    // bead, unserved limbs fill end to end.
+    const placed = beadSkeleton((i2) => dt[i2] >= 0.3)
     if (FDBG) console.error(`rescue: placed=${placed}`)
   }
 
