@@ -349,6 +349,12 @@ export default function App() {
   const nextEl = useCallback(() => {
     let m = elSeq.current
     for (const st of stonesRef.current) if (st.el != null && st.el >= m) m = st.el + 1
+    // recipes and bead paths OUTLIVE their stones (undo, deletions) and the
+    // whole map survives a reload while elSeq resets — a reused id made a
+    // fresh fill inherit a dead bead path, and a spacing chip re-threaded a
+    // giant ghost letter onto the board. Ids must clear the graveyard too.
+    for (const k of Object.keys(elementsRef.current)) if (+k >= m) m = +k + 1
+    for (const k of Object.keys(beadsRef.current)) if (+k >= m) m = +k + 1
     elSeq.current = m + 1
     return m
   }, [])
@@ -358,6 +364,8 @@ export default function App() {
   // The path each beaded element was threaded along, so its stones can be
   // re-spaced at a new size or gap without re-selecting the cut line.
   const [beads, setBeads] = useState<Record<number, BeadRecipe>>(() => savedDesign.current?.beads ?? {})
+  const beadsRef = useRef(beads)
+  beadsRef.current = beads
   const elementsRef = useRef<Elements>(elements)
   elementsRef.current = elements
   const [vectors, setVectors] = useState<VecItem[]>(() => savedDesign.current?.vectors ?? [])
@@ -896,11 +904,13 @@ export default function App() {
   }, [linePresetName])
   const [format, setFormat] = useState<'gpgl' | 'hpgl'>('gpgl')
 
-  type Snapshot = { stones: Stone[]; elements: Elements; vectors: VecItem[]; layers: Layer[] }
+  // beads are part of the snapshot: they outlived undo before, and a bead
+  // record for a dead element re-threaded a ghost path when its id came back
+  type Snapshot = { stones: Stone[]; elements: Elements; vectors: VecItem[]; layers: Layer[]; beads: Record<number, BeadRecipe> }
   const undoStack = useRef<Snapshot[]>([])
   const redoStack = useRef<Snapshot[]>([])
   const pushUndo = useCallback((prev: Stone[]) => {
-    undoStack.current.push({ stones: prev, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current })
+    undoStack.current.push({ stones: prev, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current, beads: beadsRef.current })
     if (undoStack.current.length > 50) undoStack.current.shift()
     redoStack.current = [] // a new edit forks history; the redo branch dies
   }, [])
@@ -910,19 +920,20 @@ export default function App() {
     setElements(s.elements)
     setVectors(s.vectors)
     setLayers(s.layers)
+    setBeads(s.beads)
     setSelection(new Set())
     setSelVecs(new Set())
   }, [])
   const undo = useCallback(() => {
     const prev = undoStack.current.pop()
     if (!prev) return
-    redoStack.current.push({ stones: stonesRef.current, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current })
+    redoStack.current.push({ stones: stonesRef.current, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current, beads: beadsRef.current })
     applySnapshot(prev)
   }, [applySnapshot])
   const redo = useCallback(() => {
     const next = redoStack.current.pop()
     if (!next) return
-    undoStack.current.push({ stones: stonesRef.current, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current })
+    undoStack.current.push({ stones: stonesRef.current, elements: elementsRef.current, vectors: vectorsRef.current, layers: layersRef.current, beads: beadsRef.current })
     applySnapshot(next)
   }, [applySnapshot])
   const mutateVectors = useCallback(

@@ -4450,25 +4450,63 @@ export function fillStones(
   // a candidate must be a local dt maximum, i.e. ON the stroke's spine.
   if (!fixedPts.length) {
     const relaxPx = 0.8 // px: any real material — hairline tails run under 0.3mm
-    const nearR2 = rhythm * 0.95
-    // bead the SKELETON: the stroke's own thinned midline reaches every run
-    // of every glyph, loops included — stride-sampled medial tests missed
-    // whole stroke segments and left letters bare
     const skel2 = skeletonize(grid.bin, w, h)
-    const cand: number[] = []
-    for (let i2 = 0; i2 < w * h; i2++)
-      if (skel2[i2] && dt[i2] >= relaxPx && dt[i2] < minPx) cand.push(i2)
-    let rj = { near: 0, idx: 0, ok: 0, outl: 0 }
-    for (const i2 of cand) {
-      const q = { x: toMmX(i2 % w), y: toMmY(Math.floor(i2 / w)) }
-      if (!clearOfOutline(q)) { rj.outl++; continue }
-      if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < nearR2)) { rj.near++; continue }
-      if (!idx.canPlace(q)) { rj.idx++; continue }
-      idx.add(q)
-      out.push(q)
-      rj.ok++
+    // Walk the skeleton as ORDERED chains (endpoints first, leftover loops
+    // after) and step along each at the rhythm — greedy scatter over the
+    // same pixels placed clumps and gaps ("fill didnt work well").
+    const seen2 = new Uint8Array(w * h)
+    const nbrs2 = (i2: number): number[] => {
+      const x = i2 % w, y = (i2 - x) / w
+      const o2: number[] = []
+      for (let dy2 = -1; dy2 <= 1; dy2++)
+        for (let dx2 = -1; dx2 <= 1; dx2++) {
+          if (!dx2 && !dy2) continue
+          const xx = x + dx2, yy = y + dy2
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+          const j2 = yy * w + xx
+          if (skel2[j2]) o2.push(j2)
+        }
+      return o2
     }
-    if (FDBG) console.error(`rescue: cand=${cand.length} ${JSON.stringify(rj)}`)
+    const walk2 = (start: number): number[] => {
+      const chain: number[] = []
+      let cur = start
+      let prev = -1
+      while (cur >= 0 && !seen2[cur]) {
+        seen2[cur] = 1
+        chain.push(cur)
+        const nx = nbrs2(cur).filter((j2) => j2 !== prev && !seen2[j2])
+        prev = cur
+        cur = nx.length ? nx[0] : -1
+      }
+      return chain
+    }
+    const chains2: number[][] = []
+    for (let i2 = 0; i2 < w * h; i2++)
+      if (skel2[i2] && !seen2[i2] && nbrs2(i2).length === 1) chains2.push(walk2(i2))
+    for (let i2 = 0; i2 < w * h; i2++)
+      if (skel2[i2] && !seen2[i2]) chains2.push(walk2(i2)) // closed loops
+    let placed2 = 0
+    for (const chain of chains2) {
+      let acc = rhythm // a chain's first legal pixel is immediately eligible
+      let px0 = -1, py0 = -1
+      for (const i2 of chain) {
+        const x = i2 % w, y = (i2 - x) / w
+        if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
+        px0 = x; py0 = y
+        if (acc < rhythm) continue
+        if (!(dt[i2] >= relaxPx && dt[i2] < minPx)) continue
+        const q = { x: toMmX(x), y: toMmY(y) }
+        if (!clearOfOutline(q)) continue
+        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
+        if (!idx.canPlace(q)) continue
+        idx.add(q)
+        out.push(q)
+        placed2++
+        acc = 0
+      }
+    }
+    if (FDBG) console.error(`rescue: chains=${chains2.length} placed=${placed2}`)
   }
 
   // Law fill: everything placed deterministically above — no relaxation,
