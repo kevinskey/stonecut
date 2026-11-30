@@ -20,7 +20,7 @@ import type { BoolOp } from './boolean'
 import { deleteFont, getFont, listFonts, saveFont } from './fontstore'
 import { DESIGN_EXT, ensureWritable, fsSupported, pickOpenHandle, pickSaveHandle, recallHandle, rememberHandle, writeHandle } from './filesys'
 import type { FSFileHandle } from './filesys'
-import { analyzeImage, imageToColorLayers, imageToCutContours, imageToRaster } from './image'
+import { analyzeImage, curvyShare, imageToColorLayers, imageToCutContours, imageToRaster, smoothCutContours } from './image'
 import { looksHeic, normaliseImageFile } from './heic'
 import type { ColorLayer, ImageAnalysis } from './image'
 import { download, gpglTestShape, placementGuideHtml, stoneBom, toDXF, toSVG, workOrderHtml } from './export'
@@ -1548,7 +1548,13 @@ export default function App() {
         allOutline.push(...outline)
         pts.push(...outline.map((p) => ({ ...p, size: curSize, color: L.color, layer: 'outline' as const })))
         if (imgMode !== 'outline') {
-          const f = fillStones(L.grid, fHole, fGap, fHole / 2 + 0.1, fIdx, allOutline, fHole + fGap, fillStyle, hole)
+          // CURVED REGIONS fill concentric: a square lattice clipped by a
+          // swoosh/hook reads as ragged partial rows, while rings follow the
+          // curve the artwork draws (concentric is a sanctioned opt-in style;
+          // auto-picking it here applies ONLY to image regions whose boundary
+          // mostly curves — text and blocky art keep the lattice default).
+          const style = fillStyle === 'brick' && curvyShare(smoothCutContours(L.contours, 2)) > 0.4 ? 'concentric' : fillStyle
+          const f = fillStones(L.grid, fHole, fGap, fHole / 2 + 0.1, fIdx, allOutline, fHole + fGap, style, hole)
           pts.push(...f.map((p) => ({ ...p, size: fillSize, color: L.color, layer: 'fill' as const })))
         }
       }
@@ -1660,7 +1666,9 @@ export default function App() {
         // places fill right on top of them: a fresh trace of a paw reported
         // 54 stones below the floor with nothing else on the board.
         for (const p of outline) fIdx.add(p, hole / 2)
-        const f = fillStones(raster.grid, fHole, fGap, fInset, fIdx, outline, fRhythm, fillStyle, hole)
+        // curved artwork fills concentric, same rule as the per-colour path
+        const style = fillStyle === 'brick' && curvyShare(smoothCutContours(raster.contours, 2)) > 0.4 ? 'concentric' : fillStyle
+        const f = fillStones(raster.grid, fHole, fGap, fInset, fIdx, outline, fRhythm, style, hole)
         pts.push(...f.map((p) => ({ ...p, size: fillSize, color: fillColor, layer: 'fill' as const })))
       }
       const last = lastImageRef.current
@@ -5053,6 +5061,36 @@ export default function App() {
     lastImageRef.current = null
     setStatus('Tracing image to cut lines…')
     try {
+      // COLOR-AWARE, like Trace to stones: one threshold only finds the
+      // design/background boundary, so a multi-colour logo lost every
+      // interior edge (white band's outer ring traced, red-on-navy and
+      // navy-on-white boundaries silently missing). Each colour region
+      // becomes its own cut-line object, named by its hex.
+      const name = imageFile.name.replace(/\.\w+$/, '')
+      try {
+        const sepPx = imgWidth <= 150 ? 6 : imgWidth <= 300 ? 4 : 3
+        const sep = await imageToColorLayers(imageFile, imgWidth, mcColors, sepPx)
+        if (sep.layers.length >= 2 && sep.layers[1].share >= 0.08) {
+          let made = 0, lines = 0
+          for (const L of sep.layers) {
+            const smooth = smoothCutContours(L.contours)
+            if (!smooth.length) continue
+            let mnX = Infinity, mnY = Infinity
+            for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }
+            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined)
+            if (r) { made++; lines += r.lines }
+          }
+          // anything already added must not be doubled by the fallback trace
+          if (made >= 1) {
+            setStatus(
+              made >= 2
+                ? `Traced ${made} color regions into ${lines} cut lines — each color is its own object`
+                : `Traced ${lines} cut line${lines === 1 ? '' : 's'} — the Nodes tool cleans up any rough spots`,
+            )
+            return
+          }
+        }
+      } catch { /* photo-ish art — fall through to the single-threshold trace */ }
       const traced = await imageToCutContours(imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework)
       if (!traced.length) { setStatus('Nothing traced — move the Threshold slider or try Invert'); return }
       // land the trace ON the artwork it was traced from, not in the corner.
@@ -5068,7 +5106,7 @@ export default function App() {
     } catch (e) {
       setStatus(`Trace failed: ${e instanceof Error ? e.message : e}`)
     }
-  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox])
+  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox, mcColors])
 
   const shapeAsCutLines = useCallback(() => {
     const { contours } = shapeToContours(shapeKind, shapeW, shapeH)

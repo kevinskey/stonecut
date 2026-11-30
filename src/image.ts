@@ -409,10 +409,36 @@ export async function imageToCutContours(
   const raster = await imageToRaster(file, widthMm, threshold, invert, alphaKey, lineworkOpen, 8, 1)
   if (raster.contours.length > 600)
     throw new Error(`traces to ${raster.contours.length} regions — this reads as a photo; adjust Threshold until the subject is solid`)
-  return raster.contours
+  return smoothCutContours(raster.contours, minAreaMm2)
+}
+
+// Marching-squares output cuts as a staircase — Chaikin melts the steps into
+// the curve the artwork meant, RDP thins the result. Shared by the cut-line
+// tracer and the per-colour cut-line path.
+export function smoothCutContours(contours: Pt[][], minAreaMm2 = 0.8): Pt[][] {
+  return contours
     .filter((c) => c.length >= 3 && ringArea(c) >= minAreaMm2)
     .map((c) => simplify(chaikinClosed(c, 2), 0.08))
     .filter((c) => c.length >= 3)
+}
+
+// How much of a shape's boundary actually curves? Measured on SMOOTHED
+// contours (raw marching-squares steps are all axis-aligned and would read
+// as 100% straight). Script letterforms and swooshes score high; blocky
+// logos and text-like regions score low.
+export function curvyShare(contours: Pt[][]): number {
+  let straight = 0, total = 0
+  for (const c of contours)
+    for (let i = 0; i < c.length; i++) {
+      const a = c[i], b = c[(i + 1) % c.length]
+      const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y)
+      const len = Math.hypot(dx, dy)
+      if (len < 1e-6) continue
+      total += len
+      // angle to the nearest axis: 0 = horizontal/vertical segment
+      if (Math.atan2(Math.min(dx, dy), Math.max(dx, dy)) < Math.PI / 12) straight += len
+    }
+  return total ? 1 - straight / total : 0
 }
 
 function loadImage(file: File): Promise<HTMLImageElement> {
