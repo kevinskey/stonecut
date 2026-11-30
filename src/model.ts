@@ -14,17 +14,21 @@ export interface StoneSpec {
 }
 
 // Hole = stone diameter + clearance so stones brush in easily but don't flip.
-// SS6 went 2.5 -> 2.8 -> 3.0 on 2026-10-28: flock nap leans into the hole,
-// so at 2.8 the stones still had to be pushed in.
+// INDUSTRY STANDARD (Doc, 2026-11-30): hole = the SS size's max stone
+// diameter + 0.4 mm — the convention sticky-flock template charts use.
+// HISTORY: SS6 ran 2.5 -> 2.8 -> 3.0 through 2026-10-28 bench tests
+// because flock nap leans into the hole and stones had to be pushed in at
+// 2.8. If SS6 stones won't brush in at the standard 2.5, that finding
+// still stands — bump the hole in the panel (saved per project).
 export const DEFAULT_SIZES: Record<string, StoneSpec> = {
-  SS6: { stoneMm: 2.0, holeMm: 3.0 },
+  SS6: { stoneMm: 2.0, holeMm: 2.5 },
   SS8: { stoneMm: 2.4, holeMm: 2.9 },
-  SS10: { stoneMm: 2.9, holeMm: 3.4 },
+  SS10: { stoneMm: 2.9, holeMm: 3.3 },
   SS12: { stoneMm: 3.1, holeMm: 3.7 },
-  SS16: { stoneMm: 4.0, holeMm: 4.6 },
+  SS16: { stoneMm: 4.0, holeMm: 4.4 },
   SS20: { stoneMm: 4.8, holeMm: 5.4 },
-  SS30: { stoneMm: 6.4, holeMm: 7.0 },
-  SS34: { stoneMm: 7.2, holeMm: 7.8 },
+  SS30: { stoneMm: 6.4, holeMm: 6.9 },
+  SS34: { stoneMm: 7.2, holeMm: 7.6 },
 }
 
 // Saved dimensions are production geometry, including values that used to
