@@ -957,6 +957,12 @@ export default function App() {
 
   const holeOf = useCallback((s: Stone) => sizes[s.size]?.holeMm ?? 3, [sizes])
 
+  // draw order: position in the layers array (later = on top)
+  const layerRank = useMemo(() => {
+    const m = new Map<number, number>()
+    layers.forEach((l, i) => m.set(l.id, i))
+    return m
+  }, [layers])
   const bbox = useMemo(() => {
     if (!stones.length && !vectors.length) return { minX: 0, minY: 0, maxX: 100, maxY: 60 }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -2539,6 +2545,18 @@ export default function App() {
       return next
     })
   }, [updateLayer])
+  // Layer STACKING: array order is draw order — first in the list paints
+  // first (bottom), last paints on top. ▲▼ on each card reorder.
+  const moveLayer = useCallback((id: number, dir: -1 | 1) => {
+    setLayers((prev) => {
+      const i = prev.findIndex((l) => l.id === id)
+      const j = i + dir
+      if (i < 0 || j < 0 || j >= prev.length) return prev
+      const next = [...prev]
+      const t = next[i]; next[i] = next[j]; next[j] = t
+      return next
+    })
+  }, [])
   const addLayer = useCallback(() => {
     const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
     const id = nextLayerId(layersRef.current)
@@ -4855,7 +4873,9 @@ export default function App() {
     if (previewLive)
       for (const p of previewStones ?? [])
         dot((p.x + previewOffX) * zoom, (p.y + previewOffsetY) * zoom, ((sizes[p.size ?? curSize]?.holeMm ?? 3) / 2) * zoom, p.color ?? '#8fb0ff', 0.55)
-    stones.forEach((s, i) => {
+    const paintOrder = stones.map((_, i) => i).sort((p2, q2) => (layerRank.get(layerOf(stones[p2])) ?? 0) - (layerRank.get(layerOf(stones[q2])) ?? 0) || p2 - q2)
+    paintOrder.forEach((i) => {
+      const s = stones[i]
       if (!layerShown(s)) return
       const color = s.color ?? ((s.layer ?? 'outline') === 'fill' ? layerFor(s).fillColor : layerFor(s).color)
       const x = s.x * zoom, y = s.y * zoom, r = (holeOf(s) / 2) * zoom
@@ -4873,7 +4893,7 @@ export default function App() {
       }
     })
     ctx.globalAlpha = 1
-  }, [stones, selection, imagePreview, previewStones, previewLive, zoom, canvasW, canvasH, previewOffsetY, previewOffX, sizes, curSize, holeOf, stoneColor, layerFor, layerShown, simView])
+  }, [stones, selection, imagePreview, previewStones, previewLive, zoom, canvasW, canvasH, previewOffsetY, previewOffX, sizes, curSize, holeOf, stoneColor, layerFor, layerShown, simView, layerRank])
 
   const previewPath = useMemo(() => {
     if (!textPreview) return ''
@@ -6511,7 +6531,10 @@ export default function App() {
           tip="Layers hold stones, cut lines or both. A layer with stones has its own stone size, fill stone and colors, so one project can mix SS10 lettering with an SS16 border. New text, shapes, images and cut lines go on the highlighted layer. Click a layer to work on it — clicking an object on the board jumps to its layer."
         >
           <div className="layers">
-            {layers.map((l) => {
+            {/* Illustrator convention: the TOP of the list is the top of the
+                stack — the array's last layer paints on top, so display
+                reversed. The ▲ button raises in both senses at once. */}
+            {[...layers].reverse().map((l) => {
               const t = layerTotals.get(l.id)
               const active = l.id === activeLayerId
               const nStones = t?.stones ?? 0, nLines = t?.lines ?? 0
@@ -6527,6 +6550,10 @@ export default function App() {
                       onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { visible: !l.visible }) }}>{l.visible ? '👁' : '◌'}</button>
                     <button className={`laybtn${l.locked ? ' on' : ''}`} title={l.locked ? 'Unlock layer' : 'Lock layer (still cuts, but can’t be selected or edited)'}
                       onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { locked: !l.locked }) }}>{l.locked ? '🔒' : '🔓'}</button>
+                    <button className="laybtn" title="Raise layer — later layers draw on top"
+                      onClick={(e) => { e.stopPropagation(); moveLayer(l.id, 1) }}>▲</button>
+                    <button className="laybtn" title="Lower layer — earlier layers draw underneath"
+                      onClick={(e) => { e.stopPropagation(); moveLayer(l.id, -1) }}>▼</button>
                     {renamingLayer === l.id ? (
                       <input className="layer-name" autoFocus defaultValue={l.name} onClick={(e) => e.stopPropagation()}
                         onBlur={(e) => { updateLayer(l.id, { name: e.target.value.trim().slice(0, 64) || l.name }); setRenamingLayer(null) }}
@@ -8389,7 +8416,7 @@ export default function App() {
               {snapLines.y != null && <line x1={0} y1={snapLines.y * zoom} x2={canvasW * zoom} y2={snapLines.y * zoom} stroke="#ff5f9e" strokeWidth={1} strokeDasharray="5 4" />}
             </g>
           )}
-          {vectors.filter(layerShown).map((v) => (
+          {[...vectors].sort((p2, q2) => (layerRank.get(layerOf(p2)) ?? 0) - (layerRank.get(layerOf(q2)) ?? 0)).filter(layerShown).map((v) => (
             <path
               key={v.id}
               d={vecD(v.base)}
