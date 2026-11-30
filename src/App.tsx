@@ -15,7 +15,7 @@ import { Icon } from './icons'
 import { beadAlongPath } from './bead'
 import { grantedCutter } from './usb'
 import { distToPaths, parseSvgToPaths, pathsToD } from './vector'
-import { booleanPaths } from './boolean'
+import { booleanPaths, weldPaths } from './boolean'
 import type { BoolOp } from './boolean'
 import { deleteFont, getFont, listFonts, saveFont } from './fontstore'
 import { DESIGN_EXT, ensureWritable, fsSupported, pickOpenHandle, pickSaveHandle, recallHandle, rememberHandle, writeHandle } from './filesys'
@@ -5291,7 +5291,8 @@ export default function App() {
   const pathfinder = useCallback((op: BoolOp) => {
     const ops = vectors.filter((v) => selVecs.has(v.id))
     if (!ops.length || (op !== 'union' && ops.length < 2)) { setStatus(op === 'union' ? 'Select a cut-line object first' : 'Select two or more cut-line objects (shift-click)'); return }
-    const result = booleanPaths(op, ops.map(vecPaths))
+    // union = WELD: trapped slag holes are dropped, counters survive
+    const result = op === 'union' ? weldPaths(ops.map(vecPaths)) : booleanPaths(op, ops.map(vecPaths))
     if (!result.length) { setStatus('Nothing left after that operation — the shapes do not overlap'); return }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const pl of result) for (const q of pl) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y) }

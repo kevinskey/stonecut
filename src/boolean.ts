@@ -110,6 +110,35 @@ export type BoolOp = 'union' | 'difference' | 'intersection' | 'xor'
 
 // operands[0] is the back object; difference subtracts every later operand
 // from it (Illustrator's Minus Front with the back object as the keeper).
+// WELD: union, then drop trapped slag. When a band overlaps a letter stem,
+// the part of the band's window poking past the letter survives union as a
+// small enclosed hole — geometrically legitimate, visually junk ("this
+// should be removed on a weld"). A hole earns its place in the weld only if
+// it came through UNCHANGED from an input piece (a letter counter); any
+// enclosed region the overlap created or clipped is filled.
+export function weldPaths(operands: Pt[][][]): Pt[][] {
+  const out = booleanPaths('union', operands)
+  const keyOf = (r: Ring) => {
+    const a = Math.abs(ringArea(r))
+    let cx = 0, cy = 0
+    for (const [x, y] of r) { cx += x; cy += y }
+    return { a, cx: cx / r.length, cy: cy / r.length }
+  }
+  const inputHoles = operands
+    .flatMap(toMulti)
+    .flatMap((poly) => poly.slice(1))
+    .map(keyOf)
+  const resMulti = toMulti(out)
+  const kept: Multi = resMulti.map((poly) => [
+    poly[0],
+    ...poly.slice(1).filter((hole) => {
+      const k = keyOf(hole)
+      return inputHoles.some((h) => Math.abs(h.a - k.a) <= h.a * 0.05 && Math.hypot(h.cx - k.cx, h.cy - k.cy) < 1)
+    }),
+  ])
+  return fromMulti(kept)
+}
+
 export function booleanPaths(op: BoolOp, operands: Pt[][][]): Pt[][] {
   const geoms = operands.map(toMulti).filter((m) => m.length)
   if (!geoms.length) return []
