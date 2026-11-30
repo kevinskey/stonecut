@@ -3847,6 +3847,7 @@ export function fillStones(
         if (!idx.canPlace(q)) continue
         idx.add(q)
         out.push(q)
+        beadStones.add(q)
         placed2++
         placedN++
         target += stepEff
@@ -4564,6 +4565,12 @@ export function fillStones(
   // regions never qualify (their skeleton is deep inside covered area), so
   // solid shapes keep the pure lattice.
   const dotStones = new Set<Pt>()
+  // Rescue/mono-run beads are DELIBERATE runs along a limb's centreline.
+  // The lonely-chain cull below groups by proximity at 1.6 rhythms, and a
+  // slender arm's 2-bead run sits further than that from the belly's
+  // lattice — so the cull ate exactly the arms the rescue had just filled
+  // ("STILL bad fill" on a hand-drawn star). Exempt them like dot stones.
+  const beadStones = new Set<Pt>()
   {
     const cm = new Uint8Array(w * h)
     // SCRIPT GLYPHS: when the lattice found almost nothing, the glyph is all
@@ -4748,7 +4755,7 @@ export function fillStones(
     const r = find(i2)
     chain.set(r, (chain.get(r) ?? 0) + 1)
   }
-  const keep = out.filter((p, i2) => dotStones.has(p) || (chain.get(find(i2)) ?? 0) >= 3)
+  const keep = out.filter((p, i2) => dotStones.has(p) || beadStones.has(p) || (chain.get(find(i2)) ?? 0) >= 3)
   return keep
 }
 
