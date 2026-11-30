@@ -8424,8 +8424,10 @@ export default function App() {
               fill={v.fill ?? 'none'}
               fillRule="evenodd"
               fillOpacity={0.9}
-              stroke={selVecs.has(v.id) ? '#f0b95e' : v.stroke ?? '#8fd3ff'}
-              strokeWidth={Math.max((v.strokeW ?? 0) / v.s, (selVecs.has(v.id) ? 2 : 1.5) / (v.s * zoom))}
+              stroke={selVecs.has(v.id) ? '#f0b95e' : (v.strokeW ?? 0) > 0 || !v.fill ? v.stroke ?? '#8fd3ff' : 'none'}
+              strokeWidth={selVecs.has(v.id)
+                ? Math.max((v.strokeW ?? 0) / v.s, 2 / (v.s * zoom))
+                : (v.strokeW ?? 0) > 0 ? (v.strokeW as number) / v.s : 1.5 / (v.s * zoom)}
               pointerEvents="none"
             />
           ))}
