@@ -5298,7 +5298,8 @@ export default function App() {
     const base = result.map((pl) => pl.map((q) => ({ x: q.x - minX, y: q.y - minY })))
     const id = vecSeq.current++
     const names: Record<BoolOp, string> = { union: 'Unite', difference: 'Minus front', intersection: 'Intersect', xor: 'Exclude' }
-    const item: VecItem = { id, name: `${names[op]} (${ops.map((o) => o.name).join(', ')})`, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1 }
+    // the result inherits the back object's fill colour and layer
+    const item: VecItem = { id, name: `${names[op]} (${ops.map((o) => o.name).join(', ')})`, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1, ...(ops[0].fill ? { fill: ops[0].fill } : {}), ...(ops[0].lay != null ? { lay: ops[0].lay } : {}) }
     const at = vectors.findIndex((v) => selVecs.has(v.id))
     mutateVectors((prev) => { const rest = prev.filter((v) => !selVecs.has(v.id)); const idx = Math.min(at, rest.length); return [...rest.slice(0, idx), item, ...rest.slice(idx)] })
     setSelVecs(new Set([id]))
@@ -7166,7 +7167,18 @@ export default function App() {
             )
           })}
           {vectors.length > 0 && (
-            <p className="hint">Click a line on the board to select it, drag to move, arrows nudge. Lines cut after the holes, in the same pass.</p>
+            <div className="toolrow">
+              <button
+                disabled={!selVecs.size}
+                title="Weld the selected objects into one shape — overlaps merge and the internal lines disappear (counters stay holes). Same as Unite in Align & Pathfinder."
+                onClick={() => pathfinder('union')}
+              >
+                Combine — weld into one shape
+              </button>
+            </div>
+          )}
+          {vectors.length > 0 && (
+            <p className="hint">Click a line on the board to select it, drag to move, arrows nudge. Shift-click or drag a box to grab several, then Combine welds them. Lines cut after the holes, in the same pass.</p>
           )}
           {vectors.length > 0 && (
             <>
