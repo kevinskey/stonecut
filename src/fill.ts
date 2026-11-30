@@ -3709,22 +3709,38 @@ export function fillStones(
       return xx >= 0 && yy >= 0 && xx < w && yy < h && grid.bin[yy * w + xx] === 1
     }
     for (const chain of chains2) {
-      let acc = rhythm // a chain's first legal pixel is immediately eligible
+      // EVEN SPACING within the run ("holes must know to space evenly"):
+      // each chain's length divides into EQUAL steps — fixed-rhythm
+      // stepping dumped the remainder into the last gap of every run. Open
+      // chains get half-step end margins so the run sits centred in its
+      // stroke; loops close on an exact divisor. A slot blocked by spacing
+      // legality slides a little, then is skipped — legality always wins.
+      let L = 0
+      for (let ki = 1; ki < chain.length; ki++) {
+        const a3 = chain[ki - 1], b3 = chain[ki]
+        L += Math.hypot((b3 % w) - (a3 % w), Math.floor(b3 / w) - Math.floor(a3 / w)) / pxPerMm
+      }
+      // floor, not round: rounding up made step < the legality floor and
+      // every second slot was rejected
+      const n3 = Math.max(1, Math.floor(L / rhythm))
+      const step = L / n3
+      let target = step * 0.5
+      let placedN = 0
+      let acc = 0
       let px0 = -1, py0 = -1
-      for (let ki = 0; ki < chain.length; ki++) {
+      for (let ki = 0; ki < chain.length && placedN < n3; ki++) {
         const i2 = chain[ki]
         const x = i2 % w, y = (i2 - x) / w
         if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
         px0 = x; py0 = y
-        if (acc < rhythm) continue
+        if (acc + 1e-9 < target) continue
+        if (acc > target + step * 0.45) { target += step; placedN++; ki--; px0 = -1; continue }
         if (!win(i2)) continue
         // CENTER ACROSS THE STROKE ("holes must be centered in fills").
-        // The pixel skeleton hugs a wall on curves, ridge-climbing drifted
-        // into junctions, and a chain-tangent normal misreads tight curls.
-        // Robust for every orientation — straight, angled, curved: scan 8
-        // directions, take the NARROWEST material chord (the true cross-
-        // stroke section), and sit at its midpoint.
-        let qx = x + 0.5, qy = y + 0.5 // pixel-center space
+        // Scan 8 directions in pixel-CENTER space, take the NARROWEST
+        // material chord (the true cross-stroke section at any angle) and
+        // sit at its midpoint, iterated to convergence.
+        let qx = x + 0.5, qy = y + 0.5
         for (let it2 = 0; it2 < 2; it2++) {
           const maxT = holeMm * 2 * pxPerMm
           let bestSpan = Infinity
@@ -3748,7 +3764,8 @@ export function fillStones(
         idx.add(q)
         out.push(q)
         placed2++
-        acc = 0
+        placedN++
+        target += step
       }
     }
     return placed2
