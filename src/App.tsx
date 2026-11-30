@@ -4422,6 +4422,77 @@ export default function App() {
 
   // ---------- production: stone counts + work order ----------
   const bom = useMemo(() => stoneBom(stones, sizes, colorOfStone), [stones, sizes, colorOfStone])
+  // ---------- Planet Rhinestone live pricing (Shopify storefront JSON via
+  // the same-origin /pr-api/ nginx proxy — Shopify sends no CORS headers) --
+  interface PrRow { size: string; n: number; grossNeeded: number; variant: string; packGross: number; price: number; packs: number; id: number }
+  const [prHandle, setPrHandle] = useState(() => safeStorage.getItem('stonecut.prhandle') || 'crystal-hotfix-wholesale-glass-rhinestones')
+  const [prQuote, setPrQuote] = useState<{ product: string; rows: PrRow[]; misses: string[] } | null>(null)
+  const [prBusy, setPrBusy] = useState(false)
+  // Their catalog, cached a day: 264 'Loose Rhinestones' products — the
+  // colour pickers build from this instead of hand-pasted handles.
+  interface PrItem { handle: string; title: string }
+  const [prCatalog, setPrCatalog] = useState<PrItem[] | null>(() => {
+    try {
+      const raw = JSON.parse(safeStorage.getItem('stonecut.prcatalog') || 'null')
+      return raw && Date.now() - raw.ts < 24 * 3600e3 ? raw.items : null
+    } catch { return null }
+  })
+  const [prType, setPrType] = useState('Hotfix')
+  const prTypeOf = (title: string): string =>
+    /hotfix/i.test(title) ? 'Hotfix' : /jelly|resin/i.test(title) ? 'Jelly / Resin' : 'Flatback / other'
+  const loadPrCatalog = useCallback(async () => {
+    setPrBusy(true)
+    try {
+      const items: PrItem[] = []
+      for (let page = 1; page <= 8; page++) {
+        setStatus(`Loading Planet Rhinestone catalog — page ${page}…`)
+        const r = await fetch(`/pr-api/products.json?limit=250&page=${page}`)
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        const ps: { handle: string; title: string; product_type?: string }[] = (await r.json()).products ?? []
+        for (const p of ps) if (p.product_type === 'Loose Rhinestones') items.push({ handle: p.handle, title: p.title })
+        if (ps.length < 250) break
+        await new Promise((res) => setTimeout(res, 350)) // their rate limit
+      }
+      items.sort((x, y) => x.title.localeCompare(y.title))
+      setPrCatalog(items)
+      safeStorage.setItem('stonecut.prcatalog', JSON.stringify({ ts: Date.now(), items }))
+      setStatus(`Planet Rhinestone: ${items.length} rhinestone colors loaded — pick a type and color, then Get live prices`)
+    } catch (e) {
+      setStatus(`Catalog load failed: ${e instanceof Error ? e.message : e}`)
+    } finally {
+      setPrBusy(false)
+    }
+  }, [])
+  const fetchPrPrices = useCallback(async () => {
+    // accept a pasted product URL, a handle, or a .json link
+    const handle = prHandle.trim().replace(/^https?:\/\/[^/]+\/products\//, '').replace(/\.json.*$/, '').replace(/[?#].*$/, '')
+    safeStorage.setItem('stonecut.prhandle', handle)
+    setPrBusy(true)
+    try {
+      const r = await fetch(`/pr-api/products/${encodeURIComponent(handle)}.json`)
+      if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 429 ? ' — their store rate-limited us, wait a minute' : ''}`)
+      const data = await r.json()
+      const variants: { id: number; title: string; price: string }[] = data.product?.variants ?? []
+      const bySize = new Map<string, number>()
+      for (const row of bom) bySize.set(row.size, (bySize.get(row.size) ?? 0) + row.n)
+      const rows: PrRow[] = []
+      const misses: string[] = []
+      for (const [size, n] of bySize) {
+        const v = variants.find((vv) => new RegExp(`(^|[^0-9A-Za-z])${size}([^0-9]|$)`, 'i').test(vv.title))
+        if (!v) { misses.push(size); continue }
+        const packGross = +(/([\d.]+)\s*Gross/i.exec(v.title)?.[1] ?? 0) || 1
+        const grossNeeded = (n * 1.1) / 144 // order column's 10% spill margin
+        const packs = Math.max(1, Math.ceil(grossNeeded / packGross))
+        rows.push({ size, n, grossNeeded, variant: v.title, packGross, price: +v.price, packs, id: v.id })
+      }
+      rows.sort((x, y) => x.size.localeCompare(y.size, undefined, { numeric: true }))
+      setPrQuote({ product: data.product?.title ?? handle, rows, misses })
+    } catch (e) {
+      setStatus(`Planet Rhinestone lookup failed: ${e instanceof Error ? e.message : e}`)
+    } finally {
+      setPrBusy(false)
+    }
+  }, [prHandle, bom])
   const printWorkOrder = useCallback(() => {
     const html = workOrderHtml(job, bom, colorOfStone, {
       title: `${stones.length} stones · ${new Date().toLocaleDateString()}`,
@@ -7555,6 +7626,72 @@ export default function App() {
             </table>
           )}
           <p className="hint">Order adds 10% for spills and culls.</p>
+          <details>
+            <summary>Order stones — Planet Rhinestone</summary>
+            {!prCatalog ? (
+              <div className="toolrow">
+                <button disabled={prBusy} onClick={() => void loadPrCatalog()}>{prBusy ? 'Loading catalog…' : 'Load their color catalog'}</button>
+              </div>
+            ) : (
+              <>
+                <div className="grid2">
+                  <label>Stone type
+                    <select value={prType} onChange={(e) => setPrType(e.target.value)}>
+                      {['Hotfix', 'Flatback / other', 'Jelly / Resin', 'All'].map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </label>
+                  <label>Color
+                    <select value={prHandle} onChange={(e) => setPrHandle(e.target.value)}>
+                      {prCatalog.filter((it) => prType === 'All' || prTypeOf(it.title) === prType).map((it) => (
+                        <option key={it.handle} value={it.handle}>{it.title.split('|')[0].trim()}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <p className="hint">{prCatalog.length} colors cached · <button style={{ width: 'auto', padding: '1px 6px', fontSize: 10 }} disabled={prBusy} onClick={() => void loadPrCatalog()}>refresh</button></p>
+              </>
+            )}
+            <label>…or paste a product URL / handle
+              <input value={prHandle} onChange={(e) => setPrHandle(e.target.value)} />
+            </label>
+            <div className="toolrow">
+              <button disabled={!bom.length || prBusy} onClick={() => void fetchPrPrices()}>{prBusy ? 'Checking…' : 'Get live prices'}</button>
+            </div>
+            {prQuote && (
+              <>
+                <p className="hint"><b>{prQuote.product}</b></p>
+                <table className="bom">
+                  <thead>
+                    <tr><th>Size</th><th style={{ textAlign: 'right' }}>Need</th><th>Pack</th><th style={{ textAlign: 'right' }}>Packs</th><th style={{ textAlign: 'right' }}>Cost</th></tr>
+                  </thead>
+                  <tbody>
+                    {prQuote.rows.map((r) => (
+                      <tr key={r.size}>
+                        <td>{r.size}</td>
+                        <td style={{ textAlign: 'right' }} title={`${r.n} stones + 10%`}>{r.grossNeeded.toFixed(1)} gr</td>
+                        <td>{r.variant}</td>
+                        <td style={{ textAlign: 'right' }}>{r.packs}</td>
+                        <td style={{ textAlign: 'right' }}>${(r.packs * r.price).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <th colSpan={4}>Total</th>
+                      <th style={{ textAlign: 'right' }}>${prQuote.rows.reduce((t, r) => t + r.packs * r.price, 0).toFixed(2)}</th>
+                    </tr>
+                  </tbody>
+                </table>
+                {prQuote.misses.length > 0 && (
+                  <p className="hint">No matching variant for: {prQuote.misses.join(', ')} — pick a product that carries those sizes.</p>
+                )}
+                {prQuote.rows.length > 0 && (
+                  <a href={`https://planetrhinestone.com/cart/${prQuote.rows.map((r) => `${r.id}:${r.packs}`).join(',')}`} target="_blank" rel="noreferrer">
+                    <button>Open a filled cart at planetrhinestone.com ↗</button>
+                  </a>
+                )}
+              </>
+            )}
+            <p className="hint">One product = one color/finish — run it once per color you need. Prices are live from their store; Need includes the 10% spill margin (144 stones per gross). The cart opens in a new tab; nothing is ordered until you check out there.</p>
+          </details>
           <div className="toolrow">
             <button disabled={!stones.length} onClick={showOverlaps}>
               Check spacing{spacingAudit.involved.length ? ` — ${spacingAudit.involved.length} tight` : ''}
