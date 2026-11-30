@@ -1562,6 +1562,26 @@ export default function App() {
     },
     [sizes, curSize, gap, fillGap, fillSize, imgMode, outlineDesign, outlineStyle, uniformRhythm, fillStyle],
   )
+  // One LAYER PER TRACED COLOR, shared by the stone and cut-line commits.
+  // A colour that already has a layer (named by its hex) reuses it, so
+  // tracing the same art to stones AND cut lines doesn't double the panel.
+  // layersRef is deliberately NOT updated here: the undo snapshot taken by
+  // the next mutate still holds the pre-trace layer list, so one undo
+  // removes the trace and its layers together.
+  const ensureColorLayers = useCallback((colors: string[]): Map<string, number> => {
+    const ids = new Map<string, number>()
+    const fresh: Layer[] = []
+    let next = nextLayerId(layersRef.current)
+    for (const c of colors) {
+      const existing = layersRef.current.find((l) => l.name === c)
+      if (existing) { ids.set(c, existing.id); continue }
+      const l = makeLayer(next++, c, { size: curSize, fillSize, color: c, fillColor: c })
+      fresh.push(l)
+      ids.set(c, l.id)
+    }
+    if (fresh.length) setLayers((prev) => [...prev, ...fresh])
+    return ids
+  }, [curSize, fillSize])
   // Commit colour-separated stones: one ELEMENT so the whole design still
   // moves as a unit, but every colour gets its OWN LAYER (named by its hex)
   // so colours can be hidden, locked, recoloured and re-sized independently.
@@ -1572,8 +1592,7 @@ export default function App() {
     const el = nextEl()
     const colors: string[] = []
     for (const p of pts) if (p.color && !colors.includes(p.color)) colors.push(p.color)
-    const base = nextLayerId(layersRef.current)
-    const layFor = new Map(colors.map((c, i) => [c, base + i] as const))
+    const layFor = ensureColorLayers(colors)
     const fresh: Stone[] = pts.map((p) => ({
       x: p.x + previewOffX,
       y: p.y + offsetY,
@@ -1584,10 +1603,6 @@ export default function App() {
       lay: layFor.get(p.color ?? '') ?? activeLayerId,
     }))
     mutate((prev) => [...prev, ...fresh])
-    setLayers((prev) => [
-      ...prev,
-      ...colors.map((c, i) => makeLayer(base + i, c, { size: curSize, fillSize, color: c, fillColor: c })),
-    ])
     const byColor = new Map<string, number>()
     for (const p of pts) byColor.set(p.color ?? '', (byColor.get(p.color ?? '') ?? 0) + 1)
     setPreviewBaseY(null); setPreviewOffX(10)
@@ -1601,7 +1616,7 @@ export default function App() {
       ' · counts are in Production',
     )
     return true
-  }, [previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate])
+  }, [previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate, ensureColorLayers])
 
   const generateImage = useCallback(async () => {
     if (!imageFile) { setStatus('Choose an image first'); return }
@@ -4739,7 +4754,7 @@ export default function App() {
   // Put a set of mm polylines on the board as a cut-line item. Closed shapes
   // get their last point joined back to the first so the blade finishes the
   // loop. `at` is the top-left in board mm; default is below the design.
-  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string) => {
+  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string, lay?: number) => {
     const closed = paths.map((pl) => {
       if (pl.length < 3) return pl
       const a = pl[0], b = pl[pl.length - 1]
@@ -4755,7 +4770,7 @@ export default function App() {
     const below = stones.length || vectors.length ? bbox.maxY + 10 : 10
     const y = at ? at.y : Math.max(10, Math.min(below, boardHmm - h * sc - 10))
     const x = at ? at.x : 10
-    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc, ...(fill ? { fill } : {}) }])
+    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc, ...(fill ? { fill } : {}), ...(lay != null ? { lay } : {}) }])
     setSelVecs(new Set([id]))
     setSelection(new Set())
     return { id, w, h, scale: sc, lines: base.length }
@@ -5075,13 +5090,15 @@ export default function App() {
         const sepPx = imgWidth <= 150 ? 6 : imgWidth <= 300 ? 4 : 3
         const sep = await imageToColorLayers(imageFile, imgWidth, mcColors, sepPx)
         if (sep.layers.length >= 2 && sep.layers[1].share >= 0.08) {
+          // every traced colour gets its own LAYER, same as the stone trace
+          const layFor = ensureColorLayers(sep.layers.map((L) => L.color))
           let made = 0, lines = 0
           for (const L of sep.layers) {
             const smooth = smoothCutContours(L.contours)
             if (!smooth.length) continue
             let mnX = Infinity, mnY = Infinity
             for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }
-            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color)
+            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color, layFor.get(L.color))
             if (r) { made++; lines += r.lines }
           }
           // anything already added must not be doubled by the fallback trace
@@ -5110,7 +5127,7 @@ export default function App() {
     } catch (e) {
       setStatus(`Trace failed: ${e instanceof Error ? e.message : e}`)
     }
-  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox, mcColors])
+  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox, mcColors, ensureColorLayers])
 
   const shapeAsCutLines = useCallback(() => {
     const { contours } = shapeToContours(shapeKind, shapeW, shapeH)
