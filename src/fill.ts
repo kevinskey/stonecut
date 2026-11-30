@@ -3710,21 +3710,30 @@ export function fillStones(
     }
     for (const chain of chains2) {
       // EVEN SPACING within the run ("holes must know to space evenly"):
-      // each chain's length divides into EQUAL steps — fixed-rhythm
-      // stepping dumped the remainder into the last gap of every run. Open
-      // chains get half-step end margins so the run sits centred in its
-      // stroke; loops close on an exact divisor. A slot blocked by spacing
-      // legality slides a little, then is skipped — legality always wins.
+      // each chain's usable span divides into equal steps. Margins are
+      // TIP-AWARE: a free stroke end keeps a half-step margin so the run
+      // sits centred, but a chain that ends at a JUNCTION runs nearly to
+      // it — half-step margins at every junction end stacked into bare
+      // patches wherever three strokes met.
       let L = 0
-      for (let ki = 1; ki < chain.length; ki++) {
+      let maxDt = 0
+      for (let ki = 0; ki < chain.length; ki++) {
+        if (dt[chain[ki]] > maxDt) maxDt = dt[chain[ki]]
+        if (!ki) continue
         const a3 = chain[ki - 1], b3 = chain[ki]
         L += Math.hypot((b3 % w) - (a3 % w), Math.floor(b3 / w) - Math.floor(a3 / w)) / pxPerMm
       }
-      // floor, not round: rounding up made step < the legality floor and
-      // every second slot was rejected
-      const n3 = Math.max(1, Math.floor(L / rhythm))
-      const step = L / n3
-      let target = step * 0.5
+      // AA specks: a tiny chain of shallow material is noise, not a dot
+      if (L < rhythm * 0.5 && maxDt < holeMm * 0.25 * pxPerMm) continue
+      const tipStart = nbrs2(chain[0]).length <= 1
+      const tipEnd = nbrs2(chain[chain.length - 1]).length <= 1
+      const mS = (tipStart ? 0.5 : 0.12) * rhythm
+      const mE = (tipEnd ? 0.5 : 0.12) * rhythm
+      const span = L - mS - mE
+      const n3 = span <= 0 ? 1 : Math.max(1, Math.floor(span / rhythm) + 1)
+      const first = span <= 0 ? L / 2 : mS
+      const stepEff = n3 > 1 ? span / (n3 - 1) : 0
+      let target = first
       let placedN = 0
       let acc = 0
       let px0 = -1, py0 = -1
@@ -3734,7 +3743,7 @@ export function fillStones(
         if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
         px0 = x; py0 = y
         if (acc + 1e-9 < target) continue
-        if (acc > target + step * 0.45) { target += step; placedN++; ki--; px0 = -1; continue }
+        if (acc > target + Math.max(stepEff, rhythm) * 0.45) { placedN++; target += stepEff; continue }
         if (!win(i2)) continue
         // CENTER ACROSS THE STROKE ("holes must be centered in fills").
         // Scan 8 directions in pixel-CENTER space, take the NARROWEST
@@ -3752,20 +3761,20 @@ export function fillStones(
             while (tP < maxT && mat(qx + nx * (tP + 0.25), qy + ny * (tP + 0.25))) tP += 0.25
             let tN = 0
             while (tN < maxT && mat(qx - nx * (tN + 0.25), qy - ny * (tN + 0.25))) tN += 0.25
-            const span = tP + tN
-            if (span < bestSpan) { bestSpan = span; bestMid = (tP - tN) / 2; bestNx = nx; bestNy = ny }
+            const span2 = tP + tN
+            if (span2 < bestSpan) { bestSpan = span2; bestMid = (tP - tN) / 2; bestNx = nx; bestNy = ny }
           }
           if (isFinite(bestSpan)) { qx += bestNx * bestMid; qy += bestNy * bestMid }
         }
         const q = { x: toMmX(qx), y: toMmY(qy) }
         if (!clearOfOutline(q)) continue
-        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
+        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.85)) continue
         if (!idx.canPlace(q)) continue
         idx.add(q)
         out.push(q)
         placed2++
         placedN++
-        target += step
+        target += stepEff
       }
     }
     return placed2
@@ -3783,7 +3792,7 @@ export function fillStones(
     ds2.sort((a, b) => a - b)
     const p90w = ds2.length ? (ds2[Math.floor(ds2.length * 0.9)] * 2) / pxPerMm : 0
     if (ds2.length && p90w < holeMm * 1.9) {
-      const placed = beadSkeleton((i2) => dt[i2] >= 0.8)
+      const placed = beadSkeleton((i2) => dt[i2] >= 0.3)
       if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SC_DBG)
         console.error(`mono-run: p90w=${p90w.toFixed(2)} placed=${placed}`)
       return out
@@ -4622,7 +4631,7 @@ export function fillStones(
     // NARROW-STROKE RESCUE: strokes narrower than the inset never became
     // fill components and sat bare — bead their skeleton (shared walker,
     // even stepping; the dt < inset window keeps it off wide areas)
-    const placed = beadSkeleton((i2) => dt[i2] >= 0.8 && dt[i2] < minPx)
+    const placed = beadSkeleton((i2) => dt[i2] >= 0.3 && dt[i2] < minPx)
     if (FDBG) console.error(`rescue: placed=${placed}`)
   }
 
