@@ -3074,6 +3074,11 @@ export default function App() {
   const spacingSettled = useRef(false)
   useEffect(() => {
     if (!spacingSettled.current) { spacingSettled.current = true; return } // mount
+    // SELECTION PRECEDENCE: with a cut-line object selected the panel is
+    // configuring THAT selection — a leftover stone selection must not be
+    // re-spaced underneath it (a stale index set re-spaced BLESSED! while
+    // Unfinished was the selected line).
+    if (selVecsRef.current.size) return
     const t = window.setTimeout(() => respaceRef.current(true), 350)
     return () => window.clearTimeout(t)
     // every STONES/FILL control that changes placement, not just spacing:
