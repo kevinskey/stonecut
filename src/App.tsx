@@ -1068,8 +1068,11 @@ export default function App() {
     // when the probe image loads, so parking on imageFile alone used the
     // PREVIOUS artwork's shape — a tall clef traced after a square logo
     // landed well below the reference it was traced from.
+    // refBox.x/y too: parking only at import meant moving the reference
+    // afterwards ("From left/top", Center on the board) left the preview —
+    // and the committed stones — at the image's OLD position.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageFile, refAspect])
+  }, [imageFile, refAspect, refBox.x, refBox.y])
   const previewDragRef = useRef<{ x: number; y: number } | null>(null)
   // Previews aren't selectable objects, so Delete had nothing to grab —
   // this is what "delete" means when only previews are on the board.
@@ -1517,10 +1520,105 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shapeKind, shapeW, shapeH, shapeMode, contoursToStones, stones.length, addGenerated, boardWmm, boardHmm, previewOffX])
 
+  // Stones for every colour layer, sharing ONE spacing index pair so stones
+  // from touching colour regions keep legal clearance across the boundary.
+  // Outline + fill sizes come from the panels; only the colour varies.
+  const multiColorPts = useCallback(
+    (layers: ColorLayer[]) => {
+      const hole = sizes[curSize]?.holeMm ?? 3
+      const hardGap = hardGapOf(gap)
+      const rhythm = hole + gap
+      const idx = new SpacingIndex(hole + hardGap)
+      const fHole = sizes[fillSize]?.holeMm ?? 2.5
+      const fGap = hardGapOf(fillGap)
+      const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
+      const pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[] = []
+      const allOutline: { x: number; y: number }[] = []
+      for (const L of layers) {
+        let outline: { x: number; y: number }[] = []
+        if (imgMode !== 'fill') {
+          if (outlineDesign === 'ghost') {
+            outline = offsetRows(L.grid, hole, hardGap, idx, rhythm, rhythm * 0.55, true, uniformRhythm)
+          } else {
+            outline = outlineOrSpine(L.contours, L.grid, hole, hardGap, idx, outlineStyle, false, rhythm, uniformRhythm)
+            if (outlineDesign === 'double')
+              outline = outline.concat(offsetRows(L.grid, hole, hardGap, idx, rhythm, rhythm, true, uniformRhythm))
+          }
+        }
+        allOutline.push(...outline)
+        pts.push(...outline.map((p) => ({ ...p, size: curSize, color: L.color, layer: 'outline' as const })))
+        if (imgMode !== 'outline') {
+          const f = fillStones(L.grid, fHole, fGap, fHole / 2 + 0.1, fIdx, allOutline, fHole + fGap, fillStyle, hole)
+          pts.push(...f.map((p) => ({ ...p, size: fillSize, color: L.color, layer: 'fill' as const })))
+        }
+      }
+      return pts
+    },
+    [sizes, curSize, gap, fillGap, fillSize, imgMode, outlineDesign, outlineStyle, uniformRhythm, fillStyle],
+  )
+  // Commit colour-separated stones: one ELEMENT so the whole design still
+  // moves as a unit, but every colour gets its OWN LAYER (named by its hex)
+  // so colours can be hidden, locked, recoloured and re-sized independently.
+  // No recipe: multi-color designs rescale via Scale %, not the handles.
+  const commitColorPts = useCallback((pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[]): boolean => {
+    if (!pts.length) { setStatus('No stones — regions may be too small at this stone size'); return false }
+    const offsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
+    const el = nextEl()
+    const colors: string[] = []
+    for (const p of pts) if (p.color && !colors.includes(p.color)) colors.push(p.color)
+    const base = nextLayerId(layersRef.current)
+    const layFor = new Map(colors.map((c, i) => [c, base + i] as const))
+    const fresh: Stone[] = pts.map((p) => ({
+      x: p.x + previewOffX,
+      y: p.y + offsetY,
+      size: p.size ?? curSize,
+      color: p.color,
+      layer: p.layer ?? 'outline',
+      el,
+      lay: layFor.get(p.color ?? '') ?? activeLayerId,
+    }))
+    mutate((prev) => [...prev, ...fresh])
+    setLayers((prev) => [
+      ...prev,
+      ...colors.map((c, i) => makeLayer(base + i, c, { size: curSize, fillSize, color: c, fillColor: c })),
+    ])
+    const byColor = new Map<string, number>()
+    for (const p of pts) byColor.set(p.color ?? '', (byColor.get(p.color ?? '') ?? 0) + 1)
+    setPreviewBaseY(null); setPreviewOffX(10)
+    setImagePreview(null)
+    // release the image slot, or the single-colour preview of the same
+    // artwork pops back up underneath the committed multi-colour design
+    setImageFile(null)
+    setStatus(
+      `Added ${pts.length} stones in ${byColor.size} colors, one layer each — ` +
+      [...byColor.entries()].map(([c, n]) => `${n} ${c}`).join(', ') +
+      ' · counts are in Production',
+    )
+    return true
+  }, [previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate])
+
   const generateImage = useCallback(async () => {
     if (!imageFile) { setStatus('Choose an image first'); return }
     setStatus('Tracing image…')
     try {
+      // COLOR-AWARE TRACE. A multi-colour logo flattened through one
+      // threshold traces as a single silhouette: the fill swallowed the
+      // letter's interior structure (red script, navy band, white band all
+      // one blob). When the artwork separates into 2+ real colour regions,
+      // stone each colour in its own colour, one layer per colour — the
+      // single-threshold path is for one-colour art. The regenerate-in-place
+      // link stays single-colour: setting tweaks morph the existing commit.
+      const last0 = lastImageRef.current
+      const freshTrace = !(last0 && last0.file === imageFile && stonesRef.current === last0.after)
+      if (freshTrace) {
+        try {
+          const sepPx = imgWidth <= 150 ? 6 : imgWidth <= 300 ? 4 : 3
+          const sep = await imageToColorLayers(imageFile, imgWidth, mcColors, sepPx)
+          if (sep.layers.length >= 2 && sep.layers[1].share >= 0.08) {
+            if (commitColorPts(multiColorPts(sep.layers))) return
+          }
+        } catch { /* photo-ish or zero-region art — fall through to the single-colour trace */ }
+      }
       const pitch = (sizes[curSize]?.holeMm ?? 3) + hardGapOf(gap)
       const minFeat = pitch ** 2 * 0.6
       const closeMm = imgDetail === 'fine' ? 0 : pitch * (imgDetail === 'smooth' ? 0.2 : 0.45)
@@ -1599,7 +1697,7 @@ export default function App() {
     } catch (e) {
       setStatus(`Image failed: ${e instanceof Error ? e.message : e}`)
     }
-  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, activeLayerId, gap, stones, bbox.maxY, previewBaseY, pushUndo, uniformRhythm, outlineDesign, outlineStyle, fillStyle, fillSize, fillColor, previewOffX, nextEl])
+  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, activeLayerId, gap, stones, bbox.maxY, previewBaseY, pushUndo, uniformRhythm, outlineDesign, outlineStyle, fillStyle, fillSize, fillColor, previewOffX, nextEl, mcColors, multiColorPts, commitColorPts])
 
   // Live regeneration: while the last image commit is untouched, any
   // generation-setting change re-runs it in place (debounced like a preview).
@@ -1631,42 +1729,6 @@ export default function App() {
       setStatus(`Color trace failed: ${e instanceof Error ? e.message : e}`)
     }
   }, [imageFile, mcColors, imgWidth])
-  // Stones for every colour layer, sharing ONE spacing index pair so stones
-  // from touching colour regions keep legal clearance across the boundary.
-  // Outline + fill sizes come from the panels; only the colour varies.
-  const multiColorPts = useCallback(
-    (layers: ColorLayer[]) => {
-      const hole = sizes[curSize]?.holeMm ?? 3
-      const hardGap = hardGapOf(gap)
-      const rhythm = hole + gap
-      const idx = new SpacingIndex(hole + hardGap)
-      const fHole = sizes[fillSize]?.holeMm ?? 2.5
-      const fGap = hardGapOf(fillGap)
-      const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
-      const pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[] = []
-      const allOutline: { x: number; y: number }[] = []
-      for (const L of layers) {
-        let outline: { x: number; y: number }[] = []
-        if (imgMode !== 'fill') {
-          if (outlineDesign === 'ghost') {
-            outline = offsetRows(L.grid, hole, hardGap, idx, rhythm, rhythm * 0.55, true, uniformRhythm)
-          } else {
-            outline = outlineOrSpine(L.contours, L.grid, hole, hardGap, idx, outlineStyle, false, rhythm, uniformRhythm)
-            if (outlineDesign === 'double')
-              outline = outline.concat(offsetRows(L.grid, hole, hardGap, idx, rhythm, rhythm, true, uniformRhythm))
-          }
-        }
-        allOutline.push(...outline)
-        pts.push(...outline.map((p) => ({ ...p, size: curSize, color: L.color, layer: 'outline' as const })))
-        if (imgMode !== 'outline') {
-          const f = fillStones(L.grid, fHole, fGap, fHole / 2 + 0.1, fIdx, allOutline, fHole + fGap, fillStyle, hole)
-          pts.push(...f.map((p) => ({ ...p, size: fillSize, color: L.color, layer: 'fill' as const })))
-        }
-      }
-      return pts
-    },
-    [sizes, curSize, gap, fillGap, fillSize, imgMode, outlineDesign, outlineStyle, uniformRhythm, fillStyle],
-  )
   // live preview whenever the layers or stone settings change
   useEffect(() => {
     if (!mcLayers) return
@@ -1685,46 +1747,8 @@ export default function App() {
   }, [mcLayers, multiColorPts, pinPreviewBase])
   const commitMultiColor = useCallback(() => {
     if (!mcLayers) return
-    const pts = multiColorPts(mcLayers)
-    if (!pts.length) { setStatus('No stones — regions may be too small at this stone size'); return }
-    const offsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
-    // One ELEMENT so the whole design still moves as a unit, but every colour
-    // gets its OWN LAYER (named by its hex): colours can then be hidden,
-    // locked, recoloured and re-sized independently in the Layers panel.
-    // No recipe: multi-color designs rescale via Scale %, not the handles.
-    const el = nextEl()
-    const colors: string[] = []
-    for (const p of pts) if (p.color && !colors.includes(p.color)) colors.push(p.color)
-    const base = nextLayerId(layersRef.current)
-    const layFor = new Map(colors.map((c, i) => [c, base + i] as const))
-    const fresh: Stone[] = pts.map((p) => ({
-      x: p.x + previewOffX,
-      y: p.y + offsetY,
-      size: p.size ?? curSize,
-      color: p.color,
-      layer: p.layer ?? 'outline',
-      el,
-      lay: layFor.get(p.color ?? '') ?? activeLayerId,
-    }))
-    mutate((prev) => [...prev, ...fresh])
-    setLayers((prev) => [
-      ...prev,
-      ...colors.map((c, i) => makeLayer(base + i, c, { size: curSize, fillSize, color: c, fillColor: c })),
-    ])
-    const byColor = new Map<string, number>()
-    for (const p of pts) byColor.set(p.color ?? '', (byColor.get(p.color ?? '') ?? 0) + 1)
-    setPreviewBaseY(null); setPreviewOffX(10)
-    setImagePreview(null)
-    setMcLayers(null)
-    // release the image slot, or the single-colour preview of the same
-    // artwork pops back up underneath the committed multi-colour design
-    setImageFile(null)
-    setStatus(
-      `Added ${pts.length} stones in ${byColor.size} colors, one layer each — ` +
-      [...byColor.entries()].map(([c, n]) => `${n} ${c}`).join(', ') +
-      ' · counts are in Production',
-    )
-  }, [mcLayers, multiColorPts, previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate])
+    if (commitColorPts(multiColorPts(mcLayers))) setMcLayers(null)
+  }, [mcLayers, multiColorPts, commitColorPts])
 
   // ---------- canvas interactions ----------
   const svgRef = useRef<SVGSVGElement>(null)
@@ -5031,8 +5055,14 @@ export default function App() {
     try {
       const traced = await imageToCutContours(imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework)
       if (!traced.length) { setStatus('Nothing traced — move the Threshold slider or try Invert'); return }
-      // land the trace ON the artwork it was traced from, not in the corner
-      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn ? { x: refBox.x, y: refBox.y } : undefined)
+      // land the trace ON the artwork it was traced from, not in the corner.
+      // addVector normalizes paths to their own bbox min, but the artwork
+      // sits inset from the image's top-left (transparent margins) — add
+      // that inset back or the cut lands up-left of the reference by
+      // exactly the margin.
+      let tMinX = Infinity, tMinY = Infinity
+      for (const pl of traced) for (const q of pl) { tMinX = Math.min(tMinX, q.x); tMinY = Math.min(tMinY, q.y) }
+      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn && isFinite(tMinX) ? { x: refBox.x + tMinX, y: refBox.y + tMinY } : undefined)
       if (!r) return
       setStatus(`Traced ${r.lines} cut line${r.lines === 1 ? '' : 's'} · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm — the Nodes tool cleans up any rough spots`)
     } catch (e) {
