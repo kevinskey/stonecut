@@ -6755,7 +6755,12 @@ export default function App() {
           <div className="grid2">
             <label>{curSize} hole ⌀ (mm)
               <input type="number" step={0.1} min={1} max={12} value={sizes[curSize].holeMm}
-                onChange={(e) => setSizes((prev) => ({ ...prev, [curSize]: { ...prev[curSize], holeMm: +e.target.value } }))} />
+                onChange={(e) => {
+                  const v = +e.target.value
+                  setSizes((prev) => ({ ...prev, [curSize]: { ...prev[curSize], holeMm: v } }))
+                  const stone = sizes[curSize]?.stoneMm
+                  if (stone && v > 0 && v < stone) setStatus(`⚠ ${curSize} hole ${v} mm is SMALLER than its ${stone} mm stone — it cannot seat on the template. Industry default is stone + 0.4 mm (${(stone + 0.4).toFixed(1)}).`)
+                }} />
             </label>
             <label className="row" style={{ alignSelf: 'end', marginBottom: 10 }}>
               <input type="checkbox" checked={uniformRhythm} onChange={(e) => setUniformRhythm(e.target.checked)} />
