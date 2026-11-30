@@ -3710,7 +3710,34 @@ export function fillStones(
         px0 = x; py0 = y
         if (acc < rhythm) continue
         if (!win(i2)) continue
-        const q = { x: toMmX(x), y: toMmY(y) }
+        // CENTER ON THE STROKE. The pixel skeleton rides up to a pixel off
+        // the true medial axis, and when the stone is wider than the stroke
+        // the whole overhang lands on one side — climb dt to the local
+        // ridge, then take the dt-weighted 3x3 centroid for sub-pixel
+        // centering ("holes must be centered in fills").
+        let ci = i2
+        for (let s2 = 0; s2 < 3; s2++) {
+          let best = ci
+          const cx0 = ci % w, cy0 = (ci - cx0) / w
+          for (let dy2 = -1; dy2 <= 1; dy2++)
+            for (let dx2 = -1; dx2 <= 1; dx2++) {
+              const xx = cx0 + dx2, yy = cy0 + dy2
+              if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+              if (dt[yy * w + xx] > dt[best]) best = yy * w + xx
+            }
+          if (best === ci) break
+          ci = best
+        }
+        const cx1 = ci % w, cy1 = (ci - cx1) / w
+        let sw2 = 0, sx2 = 0, sy2 = 0
+        for (let dy2 = -1; dy2 <= 1; dy2++)
+          for (let dx2 = -1; dx2 <= 1; dx2++) {
+            const xx = cx1 + dx2, yy = cy1 + dy2
+            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+            const wgt = dt[yy * w + xx]
+            sw2 += wgt; sx2 += xx * wgt; sy2 += yy * wgt
+          }
+        const q = sw2 > 0 ? { x: toMmX(sx2 / sw2), y: toMmY(sy2 / sw2) } : { x: toMmX(cx1), y: toMmY(cy1) }
         if (!clearOfOutline(q)) continue
         if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
         if (!idx.canPlace(q)) continue
