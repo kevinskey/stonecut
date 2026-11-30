@@ -4739,7 +4739,7 @@ export default function App() {
   // Put a set of mm polylines on the board as a cut-line item. Closed shapes
   // get their last point joined back to the first so the blade finishes the
   // loop. `at` is the top-left in board mm; default is below the design.
-  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt) => {
+  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string) => {
     const closed = paths.map((pl) => {
       if (pl.length < 3) return pl
       const a = pl[0], b = pl[pl.length - 1]
@@ -4755,7 +4755,7 @@ export default function App() {
     const below = stones.length || vectors.length ? bbox.maxY + 10 : 10
     const y = at ? at.y : Math.max(10, Math.min(below, boardHmm - h * sc - 10))
     const x = at ? at.x : 10
-    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc }])
+    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc, ...(fill ? { fill } : {}) }])
     setSelVecs(new Set([id]))
     setSelection(new Set())
     return { id, w, h, scale: sc, lines: base.length }
@@ -4946,7 +4946,11 @@ export default function App() {
       setImgDetail(autoDetail)
       const sw = suggestWidth(a)
       const detailNote = autoDetail !== 'fine' ? ` · Detail: ${autoDetail} (fine texture welded — the chips override)` : ''
-      if (sw && Math.abs(sw - imgWidth) > 10) {
+      // GROW-ONLY: the suggestion exists so fine detail can hold stones.
+      // Shrinking a deliberately large design is never that — a solid logo's
+      // huge median stroke clamped the width to 100mm and a 250mm design
+      // silently committed at 100 ("why did it create stones so small?").
+      if (sw && sw > imgWidth + 10) {
         setImgWidth(sw)
         setStatus(`${f.name} — ${a.note} · sized to ${sw} mm (${(sw / 25.4).toFixed(1)}″) so the detail holds ${curSize} stones${detailNote}`)
       } else {
@@ -5077,7 +5081,7 @@ export default function App() {
             if (!smooth.length) continue
             let mnX = Infinity, mnY = Infinity
             for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }
-            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined)
+            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color)
             if (r) { made++; lines += r.lines }
           }
           // anything already added must not be doubled by the fallback trace
@@ -7122,7 +7126,18 @@ export default function App() {
                       onBlur={(e) => { const n = +e.target.value; if (n && Math.abs(n - (b.maxY - b.minY)) >= 0.5) resizeVector(v.id, null, n) }} />
                   </label>
                 </div>
-                <div className="toolrow">
+                <div className="toolrow" onClick={(e) => e.stopPropagation()}>
+                  <label className="row" title="Paint the shape this colour on the board (display only — the cut is still the outline; counters stay open)">
+                    Fill
+                    <input
+                      type="color"
+                      value={v.fill ?? '#888888'}
+                      onChange={(e) => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, fill: e.target.value } : x)))}
+                    />
+                  </label>
+                  {v.fill && (
+                    <button onClick={() => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, fill: undefined } : x)))}>No fill</button>
+                  )}
                   <button onClick={(e) => { e.stopPropagation(); mutateVectors((prev) => prev.filter((x) => x.id !== v.id)); setSelVecs((prev) => { const n = new Set(prev); n.delete(v.id); return n }) }}>Remove</button>
                 </div>
               </div>
@@ -7996,7 +8011,9 @@ export default function App() {
               key={v.id}
               d={vecD(v.base)}
               transform={`translate(${v.x * zoom} ${v.y * zoom}) scale(${v.s * zoom})`}
-              fill="none"
+              fill={v.fill ?? 'none'}
+              fillRule="evenodd"
+              fillOpacity={0.9}
               stroke={selVecs.has(v.id) ? '#f0b95e' : '#8fd3ff'}
               strokeWidth={(selVecs.has(v.id) ? 2 : 1.5) / (v.s * zoom)}
               pointerEvents="none"
