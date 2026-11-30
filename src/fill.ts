@@ -3701,43 +3701,47 @@ export function fillStones(
     for (let i2 = 0; i2 < w * h; i2++)
       if (skel2[i2] && !seen2[i2]) chains2.push(walk2(i2)) // closed loops
     let placed2 = 0
+    // pixel i is MATERIAL over [i, i+1): its center is i+0.5 — sampling and
+    // the final mm conversion both work in center space, or every bead
+    // carries a half-pixel bias (measured -0.125mm on straight bars)
+    const mat = (fx: number, fy: number): boolean => {
+      const xx = Math.floor(fx), yy = Math.floor(fy)
+      return xx >= 0 && yy >= 0 && xx < w && yy < h && grid.bin[yy * w + xx] === 1
+    }
     for (const chain of chains2) {
       let acc = rhythm // a chain's first legal pixel is immediately eligible
       let px0 = -1, py0 = -1
-      for (const i2 of chain) {
+      for (let ki = 0; ki < chain.length; ki++) {
+        const i2 = chain[ki]
         const x = i2 % w, y = (i2 - x) / w
         if (px0 >= 0) acc += Math.hypot(x - px0, y - py0) / pxPerMm
         px0 = x; py0 = y
         if (acc < rhythm) continue
         if (!win(i2)) continue
-        // CENTER ON THE STROKE. The pixel skeleton rides up to a pixel off
-        // the true medial axis, and when the stone is wider than the stroke
-        // the whole overhang lands on one side — climb dt to the local
-        // ridge, then take the dt-weighted 3x3 centroid for sub-pixel
-        // centering ("holes must be centered in fills").
-        let ci = i2
-        for (let s2 = 0; s2 < 3; s2++) {
-          let best = ci
-          const cx0 = ci % w, cy0 = (ci - cx0) / w
-          for (let dy2 = -1; dy2 <= 1; dy2++)
-            for (let dx2 = -1; dx2 <= 1; dx2++) {
-              const xx = cx0 + dx2, yy = cy0 + dy2
-              if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
-              if (dt[yy * w + xx] > dt[best]) best = yy * w + xx
-            }
-          if (best === ci) break
-          ci = best
-        }
-        const cx1 = ci % w, cy1 = (ci - cx1) / w
-        let sw2 = 0, sx2 = 0, sy2 = 0
-        for (let dy2 = -1; dy2 <= 1; dy2++)
-          for (let dx2 = -1; dx2 <= 1; dx2++) {
-            const xx = cx1 + dx2, yy = cy1 + dy2
-            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
-            const wgt = dt[yy * w + xx]
-            sw2 += wgt; sx2 += xx * wgt; sy2 += yy * wgt
+        // CENTER ACROSS THE STROKE ("holes must be centered in fills").
+        // The pixel skeleton hugs a wall on curves, ridge-climbing drifted
+        // into junctions, and a chain-tangent normal misreads tight curls.
+        // Robust for every orientation — straight, angled, curved: scan 8
+        // directions, take the NARROWEST material chord (the true cross-
+        // stroke section), and sit at its midpoint.
+        let qx = x + 0.5, qy = y + 0.5 // pixel-center space
+        for (let it2 = 0; it2 < 2; it2++) {
+          const maxT = holeMm * 2 * pxPerMm
+          let bestSpan = Infinity
+          let bestMid = 0, bestNx = 0, bestNy = 0
+          for (let d8 = 0; d8 < 8; d8++) {
+            const ang = (d8 * Math.PI) / 8
+            const nx = Math.cos(ang), ny = Math.sin(ang)
+            let tP = 0
+            while (tP < maxT && mat(qx + nx * (tP + 0.25), qy + ny * (tP + 0.25))) tP += 0.25
+            let tN = 0
+            while (tN < maxT && mat(qx - nx * (tN + 0.25), qy - ny * (tN + 0.25))) tN += 0.25
+            const span = tP + tN
+            if (span < bestSpan) { bestSpan = span; bestMid = (tP - tN) / 2; bestNx = nx; bestNy = ny }
           }
-        const q = sw2 > 0 ? { x: toMmX(sx2 / sw2), y: toMmY(sy2 / sw2) } : { x: toMmX(cx1), y: toMmY(cy1) }
+          if (isFinite(bestSpan)) { qx += bestNx * bestMid; qy += bestNy * bestMid }
+        }
+        const q = { x: toMmX(qx), y: toMmY(qy) }
         if (!clearOfOutline(q)) continue
         if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
         if (!idx.canPlace(q)) continue
