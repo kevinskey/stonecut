@@ -37,8 +37,18 @@ export function toMulti(paths: Pt[][]): Multi {
     })
     .filter((r) => r.length >= 3 && Math.abs(ringArea(r)) > 1e-6)
   const areas = rings.map((r) => Math.abs(ringArea(r)))
+  // Nested means FULLY inside — testing one vertex misclassified a ring
+  // that merely OVERLAPS (a bracket crossing a letter stem had its first
+  // vertex inside the letter, became a "hole" of it, and union output kept
+  // the internal lines and dropped the part sticking out). A real counter
+  // has every vertex inside its outer; sample up to 8 spread around the ring.
+  const containedIn = (r: Ring, o: Ring): boolean => {
+    const step = Math.max(1, Math.floor(r.length / 8))
+    for (let i = 0; i < r.length; i += step) if (!pointInRing(r[i], o)) return false
+    return true
+  }
   const depth = rings.map((r, i) =>
-    rings.reduce((d, o, j) => (j !== i && areas[j] > areas[i] && pointInRing(r[0], o) ? d + 1 : d), 0),
+    rings.reduce((d, o, j) => (j !== i && areas[j] > areas[i] && containedIn(r, o) ? d + 1 : d), 0),
   )
   const polys: Multi = []
   const outer: number[] = []
@@ -46,7 +56,7 @@ export function toMulti(paths: Pt[][]): Multi {
   rings.forEach((r, i) => {
     if (depth[i] % 2 !== 1) return
     let best = -1, bestA = Infinity
-    outer.forEach((oi, k) => { if (areas[oi] < bestA && pointInRing(r[0], rings[oi])) { bestA = areas[oi]; best = k } })
+    outer.forEach((oi, k) => { if (areas[oi] < bestA && containedIn(r, rings[oi])) { bestA = areas[oi]; best = k } })
     if (best >= 0) polys[best].push(r)
   })
   return polys
