@@ -6003,7 +6003,7 @@ export default function App() {
       { label: 'Zoom in', shortcut: '⌘+', onClick: () => zoomAbout(zoomRef.current * 1.25) },
       { label: 'Zoom out', shortcut: '⌘−', onClick: () => zoomAbout(zoomRef.current / 1.25) },
       'sep',
-      { label: 'Fit design', shortcut: 'F', disabled: !hasStones, onClick: fitDesign },
+      { label: 'Fit design', shortcut: 'F', disabled: !hasStones && !vectors.length, onClick: fitDesign },
       { label: 'Fit sheet', shortcut: '⌘0', onClick: fitSheet },
       { label: 'Actual size', shortcut: '1:1', onClick: () => zoomAbout(PX_PER_MM_100) },
       'sep',
@@ -7838,7 +7838,7 @@ export default function App() {
           />
           <button className="zbtn" title="Zoom in (⌘+)" onClick={() => zoomAbout(zoom * 1.25)}>+</button>
           <span className="zpct">{Math.round((zoom / PX_PER_MM_100) * 100)}%</span>
-          <button className="zbtn" disabled={!stones.length} title="Zoom to the design (F)" onClick={fitDesign}>Fit design</button>
+          <button className="zbtn" disabled={!stones.length && !vectors.length} title="Zoom to the design (F)" onClick={fitDesign}>Fit design</button>
           <button className="zbtn" title="Show the whole sheet (⌘0)" onClick={fitSheet}>Fit sheet</button>
           <button className="zbtn" title="Actual size" onClick={() => zoomAbout(PX_PER_MM_100)}>1:1</button>
           <button aria-label="Toggle sparkle preview" className={`zbtn${simView ? ' active' : ''}`} title="Sparkle simulation — stones render as gems" onClick={() => setSimView((o) => !o)}>✨</button>
