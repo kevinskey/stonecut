@@ -15,7 +15,7 @@ import { Icon } from './icons'
 import { beadAlongPath } from './bead'
 import { grantedCutter } from './usb'
 import { distToPaths, parseSvgToPaths, pathsToD } from './vector'
-import { booleanPaths, weldPaths } from './boolean'
+import { booleanPaths, toMulti, weldPaths } from './boolean'
 import type { BoolOp } from './boolean'
 import { deleteFont, getFont, listFonts, saveFont } from './fontstore'
 import { DESIGN_EXT, ensureWritable, fsSupported, pickOpenHandle, pickSaveHandle, recallHandle, rememberHandle, writeHandle } from './filesys'
@@ -4795,6 +4795,42 @@ export default function App() {
   // Put a set of mm polylines on the board as a cut-line item. Closed shapes
   // get their last point joined back to the first so the blade finishes the
   // loop. `at` is the top-left in board mm; default is below the design.
+  // RELEASE HOLES: split each selected object into its outer outline(s) and
+  // its interior holes as SEPARATE objects — "ungroup outlines from fills".
+  // Stoning the released outline then fills the whole silhouette solid; the
+  // hole pieces can be stoned, recoloured or deleted on their own.
+  const releaseHoles = useCallback(() => {
+    const ops = vectors.filter((v) => selVecs.has(v.id))
+    if (!ops.length) { setStatus('Select a cut-line object first'); return }
+    const made: VecItem[] = []
+    let released = 0
+    for (const v of ops) {
+      const polys = toMulti(vecPaths(v))
+      const mk = (ring: [number, number][], name: string): VecItem | null => {
+        if (ring.length < 3) return null
+        let mnX = Infinity, mnY = Infinity, mxX = -Infinity, mxY = -Infinity
+        for (const [x, y] of ring) { mnX = Math.min(mnX, x); mxX = Math.max(mxX, x); mnY = Math.min(mnY, y); mxY = Math.max(mxY, y) }
+        const r0 = ring.map(([x, y]) => ({ x: x - mnX, y: y - mnY }))
+        if (r0[0].x !== r0[r0.length - 1].x || r0[0].y !== r0[r0.length - 1].y) r0.push({ ...r0[0] })
+        return {
+          id: vecSeq.current++, name, base: [r0], baseW: mxX - mnX, baseH: mxY - mnY, x: mnX, y: mnY, s: 1,
+          ...(v.fill ? { fill: v.fill } : {}), ...(v.stroke ? { stroke: v.stroke } : {}), ...(v.strokeW ? { strokeW: v.strokeW } : {}), ...(v.lay != null ? { lay: v.lay } : {}),
+        }
+      }
+      for (const poly of polys) {
+        const o = mk(poly[0], polys.length > 1 ? `${v.name} outline` : `${v.name} outline`)
+        if (o) made.push(o)
+        for (const hRing of poly.slice(1)) {
+          const hh = mk(hRing, `${v.name} hole`)
+          if (hh) { made.push(hh); released++ }
+        }
+      }
+    }
+    if (!released) { setStatus('No holes to release — the selected shapes are already solid outlines'); return }
+    mutateVectors((prev) => [...prev.filter((v) => !selVecs.has(v.id)), ...made])
+    setSelVecs(new Set(made.map((m) => m.id)))
+    setStatus(`Released ${released} hole${released === 1 ? '' : 's'} — outline and holes are separate objects; stone the outline to fill it solid`)
+  }, [vectors, selVecs, mutateVectors])
   const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string, lay?: number) => {
     const closed = paths.map((pl) => {
       if (pl.length < 3) return pl
@@ -7241,6 +7277,12 @@ export default function App() {
                       value={v.stroke ?? '#8fd3ff'}
                       onChange={(e) => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, stroke: e.target.value } : x)))}
                     />
+                    <input
+                      type="number" min={0} max={20} step={0.1} style={{ width: 54 }}
+                      title="Line weight in mm — 0 is a hairline that stays thin at any zoom"
+                      value={v.strokeW ?? 0}
+                      onChange={(e) => { const n = +e.target.value; setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, strokeW: n > 0 ? n : undefined } : x))) }}
+                    />
                   </label>
                   {v.fill && (
                     <button onClick={() => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, fill: undefined } : x)))}>No fill</button>
@@ -7258,6 +7300,13 @@ export default function App() {
                 onClick={() => pathfinder('union')}
               >
                 Combine — weld into one shape
+              </button>
+              <button
+                disabled={!selVecs.size}
+                title="Split the selected shapes into their outer outline and their interior holes as separate objects — stone the outline to fill it solid"
+                onClick={releaseHoles}
+              >
+                Release holes
               </button>
             </div>
           )}
@@ -8133,7 +8182,7 @@ export default function App() {
               fillRule="evenodd"
               fillOpacity={0.9}
               stroke={selVecs.has(v.id) ? '#f0b95e' : v.stroke ?? '#8fd3ff'}
-              strokeWidth={(selVecs.has(v.id) ? 2 : 1.5) / (v.s * zoom)}
+              strokeWidth={Math.max((v.strokeW ?? 0) / v.s, (selVecs.has(v.id) ? 2 : 1.5) / (v.s * zoom))}
               pointerEvents="none"
             />
           ))}
@@ -8294,6 +8343,7 @@ export default function App() {
                   { label: 'Stone as a shape — fill only', disabled: !selVecs.size, onClick: () => run(() => stoneSelectedVectors('fill')) },
                   'sep',
                   { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: () => run(ungroup) },
+                  { label: 'Release holes — outline vs. holes', disabled: !selVecs.size, onClick: () => run(releaseHoles) },
                   'sep',
                   { label: 'New layer from selection', disabled: !selVecs.size, onClick: () => run(newLayerFromSelection) },
                   ...(layers.length > 1 ? [
