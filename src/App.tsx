@@ -2557,6 +2557,21 @@ export default function App() {
       return next
     })
   }, [])
+  // Deleting a design leaves its layers behind by design (a layer holds
+  // stone settings) — this sweeps the leftovers in one click.
+  const deleteEmptyLayers = useCallback(() => {
+    const used = new Set<number>()
+    for (const s of stonesRef.current) used.add(layerOf(s))
+    for (const v of vectorsRef.current) used.add(layerOf(v))
+    const keep = layersRef.current.filter((l) => used.has(l.id))
+    const removed = layersRef.current.length - keep.length
+    if (!removed) { setStatus('No empty layers to remove'); return }
+    const next = keep.length ? keep : [layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]]
+    pushUndo(stonesRef.current)
+    setLayers(next)
+    if (!next.some((l) => l.id === activeLayerId)) setActiveLayerId(next[0].id)
+    setStatus(`Removed ${removed} empty layer${removed === 1 ? '' : 's'} (⌘Z undoes)`)
+  }, [activeLayerId, pushUndo])
   const addLayer = useCallback(() => {
     const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
     const id = nextLayerId(layersRef.current)
@@ -6633,6 +6648,7 @@ export default function App() {
           </div>
           <div className="toolrow">
             <button onClick={addLayer}>+ New layer</button>
+            <button disabled={layers.length < 2} title="Removes every layer with nothing on it (⌘Z undoes)" onClick={deleteEmptyLayers}>Clear empty</button>
             <button disabled={layers.length < 2} title="Deletes the layer and everything on it (⌘Z undoes)" onClick={() => deleteLayer(activeLayerId)}>Delete “{activeLayer.name}”</button>
           </div>
         </Section>
