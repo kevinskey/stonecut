@@ -5298,8 +5298,12 @@ export default function App() {
     const base = result.map((pl) => pl.map((q) => ({ x: q.x - minX, y: q.y - minY })))
     const id = vecSeq.current++
     const names: Record<BoolOp, string> = { union: 'Unite', difference: 'Minus front', intersection: 'Intersect', xor: 'Exclude' }
+    // Self-union keeps the object's name — wrapping it every click grew
+    // "Unite (Unite (Unite (…)))". Multi-object results are capped too.
+    const longName = ops.length === 1 ? ops[0].name : `${names[op]} (${ops.map((o) => o.name).join(', ')})`
+    const shortName = longName.length > 48 ? `${longName.slice(0, 45)}…` : longName
     // the result inherits the back object's fill colour and layer
-    const item: VecItem = { id, name: `${names[op]} (${ops.map((o) => o.name).join(', ')})`, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1, ...(ops[0].fill ? { fill: ops[0].fill } : {}), ...(ops[0].lay != null ? { lay: ops[0].lay } : {}) }
+    const item: VecItem = { id, name: shortName, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1, ...(ops[0].fill ? { fill: ops[0].fill } : {}), ...(ops[0].lay != null ? { lay: ops[0].lay } : {}) }
     const at = vectors.findIndex((v) => selVecs.has(v.id))
     mutateVectors((prev) => { const rest = prev.filter((v) => !selVecs.has(v.id)); const idx = Math.min(at, rest.length); return [...rest.slice(0, idx), item, ...rest.slice(idx)] })
     setSelVecs(new Set([id]))
