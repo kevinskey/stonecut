@@ -3750,6 +3750,12 @@ export function fillStones(
         // material chord (the true cross-stroke section at any angle) and
         // sit at its midpoint, iterated to convergence.
         let qx = x + 0.5, qy = y + 0.5
+        // a stone may only re-centre within ITS OWN stroke: where a loop's
+        // two strokes converge the chords all measure the MERGED region, and
+        // centring on that pulled stones off their line into a zigzag at the
+        // apex ("i dont understand the decision for the top of this l") —
+        // if no chord is stroke-sized, the skeleton point stands.
+        const spanCap = dt[i2] * 2 * 1.6 + 2
         for (let it2 = 0; it2 < 2; it2++) {
           const maxT = holeMm * 2 * pxPerMm
           let bestSpan = Infinity
@@ -3762,9 +3768,11 @@ export function fillStones(
             let tN = 0
             while (tN < maxT && mat(qx - nx * (tN + 0.25), qy - ny * (tN + 0.25))) tN += 0.25
             const span2 = tP + tN
-            if (span2 < bestSpan) { bestSpan = span2; bestMid = (tP - tN) / 2; bestNx = nx; bestNy = ny }
+            if (span2 <= spanCap && span2 < bestSpan) { bestSpan = span2; bestMid = (tP - tN) / 2; bestNx = nx; bestNy = ny }
           }
-          if (isFinite(bestSpan)) { qx += bestNx * bestMid; qy += bestNy * bestMid }
+          if (!isFinite(bestSpan)) break
+          qx += bestNx * bestMid
+          qy += bestNy * bestMid
         }
         const q = { x: toMmX(qx), y: toMmY(qy) }
         if (!clearOfOutline(q)) continue
