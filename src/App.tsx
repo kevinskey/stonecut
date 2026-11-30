@@ -6393,6 +6393,26 @@ export default function App() {
                       </span>
                     </label>
                   </div>}
+                  {/* Cut-line layers can be PAINTED: the vector fill is the
+                      display colour of the layer's shapes (even-odd, counters
+                      stay open) — the cut is still the outline. */}
+                  {nLines > 0 && (() => {
+                    const cur = vectors.find((v) => layerOf(v) === l.id && v.fill)?.fill
+                    return (
+                      <div className="layer-ctl" onClick={(e) => e.stopPropagation()}>
+                        <label>Line fill
+                          <span className="pick">
+                            <input type="color" value={cur ?? '#888888'} title="Paint this layer's cut-line shapes (display only — the cut is the outline)"
+                              onChange={(e) => setVectors((prev) => prev.map((v) => (layerOf(v) === l.id ? { ...v, fill: e.target.value } : v)))} />
+                            {cur && (
+                              <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11 }}
+                                onClick={() => setVectors((prev) => prev.map((v) => (layerOf(v) === l.id ? { ...v, fill: undefined } : v)))}>No fill</button>
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                    )
+                  })()}
                 </div>
               )
             })}
