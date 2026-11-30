@@ -366,6 +366,8 @@ export default function App() {
   const vecSeq = useRef((savedDesign.current?.vectors ?? []).reduce((m, v) => Math.max(m, v.id), 0) + 1)
   // Selected cut-line objects (several at once: shift-click, marquee).
   const [selVecs, setSelVecs] = useState<Set<number>>(() => new Set())
+  const selVecsRef = useRef(selVecs)
+  selVecsRef.current = selVecs
   const [gap, setGap] = useState(initialDesign?.context?.gap ?? 0.8) // min edge-to-edge gap between holes, mm
   // Fill spacing is its OWN control, but follows the outline's until it is
   // set: a dense fill under an open outline is a real design, and so is one
@@ -1729,6 +1731,7 @@ export default function App() {
     generateImageRef.current = generateImage
   })
   useEffect(() => {
+    if (selVecsRef.current.size) return // selection precedence: tuning is for the selected lines
     const last = lastImageRef.current
     if (!last || last.file !== imageFile || stonesRef.current !== last.after) return
     const t = window.setTimeout(() => {
@@ -2667,6 +2670,12 @@ export default function App() {
   const settingsTick = useRef(0)
   useEffect(() => {
     if (settingsTick.current++ === 0) return // mount
+    // SELECTION TAKES PRECEDENCE: with a cut-line object selected, the
+    // stone settings are being tuned FOR that selection — morphing the
+    // last text commit at the same time re-stoned BLESSED! while the
+    // operator was setting up Unfinished. Selecting a line also breaks
+    // the morph link for good: the operator has moved on.
+    if (selVecsRef.current.size) { lastTextRef.current = null; return }
     const last = lastTextRef.current
     const r = last && elementsRef.current[last.el]
     const alive = !!r && stonesRef.current.some((st) => st.el === last!.el)
