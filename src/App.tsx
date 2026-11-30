@@ -422,6 +422,21 @@ export default function App() {
   // its stone size / colour controls folded away until they are asked for.
   const [stoneCtlOpen, setStoneCtlOpen] = useState<Set<number>>(new Set())
   const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0]
+  // SELECTION OWNS THE ACTIVE LAYER (Doc, 2026-11-30): "when an object is
+  // selected so too must its layer be selected as well". Picking a stone
+  // already jumped to its layer; picking a CUT LINE did not, so the panels
+  // kept editing whatever layer was highlighted — edits aimed at a selected
+  // small star landed on a big one. Any selection that sits on exactly one
+  // layer now makes that layer active, however it was selected (click,
+  // marquee, Select-all, the Vector cut list).
+  useEffect(() => {
+    const ids = new Set<number>()
+    for (const i of selection) { const st = stones[i]; if (st) ids.add(layerOf(st)) }
+    for (const v of vectors) if (selVecs.has(v.id)) ids.add(layerOf(v))
+    if (ids.size !== 1) return // nothing picked, or a mixed-layer selection
+    const only = [...ids][0]
+    if (only !== activeLayerId && layers.some((l) => l.id === only)) setActiveLayerId(only)
+  }, [selection, selVecs, stones, vectors, layers, activeLayerId])
   useEffect(() => { if (!layers.some((l) => l.id === activeLayerId)) setActiveLayerId(layers[0].id) }, [layers, activeLayerId])
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers])
   // the layer an object belongs to (strays fall back to the active layer)
