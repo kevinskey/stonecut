@@ -4439,6 +4439,38 @@ export function fillStones(
     }
   }
 
+  // NARROW-STROKE RESCUE (fill-only). A stroke narrower than the stone has
+  // no pixel passing the full inset, so it never even becomes a fill
+  // component — monoline/hairline scripts went bare in whole segments
+  // ("stone fills arent complete"; Shorelines at 48mm placed ONE stone in a
+  // ten-letter word, median stroke 1.2mm vs a 3.1mm stone). In fill-only
+  // mode the stones ARE the lettering: the stroke's CENTERLINE carries
+  // stones that overhang the hairline, the way a hand-set design beads a
+  // script. The medial test keeps this off the edge bands of wide areas —
+  // a candidate must be a local dt maximum, i.e. ON the stroke's spine.
+  if (!fixedPts.length) {
+    const relaxPx = 0.8 // px: any real material — hairline tails run under 0.3mm
+    const nearR2 = rhythm * 0.95
+    // bead the SKELETON: the stroke's own thinned midline reaches every run
+    // of every glyph, loops included — stride-sampled medial tests missed
+    // whole stroke segments and left letters bare
+    const skel2 = skeletonize(grid.bin, w, h)
+    const cand: number[] = []
+    for (let i2 = 0; i2 < w * h; i2++)
+      if (skel2[i2] && dt[i2] >= relaxPx && dt[i2] < minPx) cand.push(i2)
+    let rj = { near: 0, idx: 0, ok: 0, outl: 0 }
+    for (const i2 of cand) {
+      const q = { x: toMmX(i2 % w), y: toMmY(Math.floor(i2 / w)) }
+      if (!clearOfOutline(q)) { rj.outl++; continue }
+      if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < nearR2)) { rj.near++; continue }
+      if (!idx.canPlace(q)) { rj.idx++; continue }
+      idx.add(q)
+      out.push(q)
+      rj.ok++
+    }
+    if (FDBG) console.error(`rescue: cand=${cand.length} ${JSON.stringify(rj)}`)
+  }
+
   // Law fill: everything placed deterministically above — no relaxation,
   // no gap-insertion. What the laws place is what ships.
   //
