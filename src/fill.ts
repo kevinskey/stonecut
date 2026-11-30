@@ -4390,10 +4390,53 @@ export function fillStones(
     return got
   }
 
+  // BLUE-NOISE SCATTER. At scatter spacing the lattice reads as thinned
+  // rows-and-columns ("the scattered geometry is off") — organic scatter is
+  // random positions under the same spacing floor: Poisson-disk darts over
+  // a seeded shuffle, so a regen reproduces the identical scatter and the
+  // stones still spread evenly within the shape's confines.
+  const scatterFill = () => {
+    const stride = Math.max(1, Math.floor(pxPerMm / 3))
+    const cand: number[] = []
+    for (let y = minY; y <= maxY; y += stride)
+      for (let x = minX; x <= maxX; x += stride)
+        if (fillable(x, y)) cand.push(y * w + x)
+    let seed = (2463534242 ^ (w * 31 + h)) >>> 0
+    const rnd = () => {
+      seed ^= seed << 13; seed >>>= 0
+      seed ^= seed >>> 17
+      seed ^= seed << 5; seed >>>= 0
+      return seed / 4294967296
+    }
+    for (let i = cand.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1))
+      const t = cand[i]; cand[i] = cand[j]; cand[j] = t
+    }
+    for (const i2 of cand) {
+      const x = i2 % w, y = (i2 - x) / w
+      // jitter inside the sample cell so positions aren't grid-quantised
+      const jx = x + 0.5 + (rnd() - 0.5) * stride * 0.8
+      const jy = y + 0.5 + (rnd() - 0.5) * stride * 0.8
+      if (!fillable(Math.round(jx - 0.5), Math.round(jy - 0.5))) continue
+      const q = { x: toMmX(jx), y: toMmY(jy) }
+      if (!clearOfOutline(q)) continue
+      // the scatter DISTANCE is the rhythm; the index only knows the floor
+      if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.9)) continue
+      if (!idx.canPlace(q)) continue
+      idx.add(q)
+      out.push(q)
+    }
+  }
+
   if (style === 'concentric') {
     concentricRings()
   } else if (style === 'radial') {
     out.push(...radialRays())
+  } else if ((style === 'brick' || style === 'grid') && rhythm - holeMm >= 6) {
+    // the Scatter spacing chip sets an 8mm design gap, which arrives as the
+    // RHYTHM (legality gap is clamped at 1.2) — spacing this open wants
+    // organic placement, not a drained lattice
+    scatterFill()
   } else {
     // Centring gives even margins but pins the lattice's phase, and a pocket
     // that could hold a row or column can miss it by less than a step — a B's

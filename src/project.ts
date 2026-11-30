@@ -18,7 +18,7 @@ export type Elements = Record<number, Recipe>
  * no validator change.
  */
 export interface BeadRecipe { contours: Pt[][]; closed: boolean[] }
-export interface VecItem { id: number; name: string; base: Pt[][]; baseW: number; baseH: number; x: number; y: number; s: number; lay?: number; bez?: BezPath[]; fill?: string /* display fill colour; counters stay open via even-odd */ }
+export interface VecItem { id: number; name: string; base: Pt[][]; baseW: number; baseH: number; x: number; y: number; s: number; lay?: number; bez?: BezPath[]; fill?: string /* display fill colour; counters stay open via even-odd */; stroke?: string /* display line colour */ }
 export interface CutterProfile { format: 'gpgl' | 'hpgl'; gpStep: number; originCorner: 'bl' | 'br'; sendConditions: boolean; swapAxes: boolean; wCircles: boolean; overcut: number; preset: MaterialPreset; linePreset: MaterialPreset }
 export interface ProjectContext { boardWIn: number; boardHIn: number; placement: 'design' | 'artboard'; margin: number; gap: number; outlineColor: string; fillColor: string; boardColor: string | null; garmentColor: string; frameOn?: boolean; frameMm?: number; activeLayer?: number; cutter: CutterProfile }
 export interface Project { v: 1 | 2; stones: Stone[]; sizes: Record<string, StoneSpec>; elements: Elements; vectors: VecItem[]; layers?: Layer[]; context?: ProjectContext; lastText?: { el: number; fontName: string; text: string; height: number; spacing: number; bend: number }; beads?: Record<number, BeadRecipe> }

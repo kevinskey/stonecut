@@ -11,7 +11,7 @@ const H = +heightMm, hole = +holeA, fHole = +fillHoleA, gap = +gapA
 const hardGap = Math.max(0.5, Math.min(gap, 1.2))
 const { contours, widthMm } = textToContours(font, text, H, 2)
 const fGap = hardGap
-const fRhythm = fHole + fGap
+const fRhythm = fHole + gap // the app rhythms on the FULL design gap; fGap is only the legality floor
 const fInset = fHole / 2 + 0.1
 const fIdx = new SpacingIndex(Math.max(fHole + fGap, (hole + fHole) / 2 + fGap), fGap, fHole / 2)
 const t0 = performance.now()

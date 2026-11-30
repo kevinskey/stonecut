@@ -5340,7 +5340,7 @@ export default function App() {
     const longName = ops.length === 1 ? ops[0].name : `${names[op]} (${ops.map((o) => o.name).join(', ')})`
     const shortName = longName.length > 48 ? `${longName.slice(0, 45)}…` : longName
     // the result inherits the back object's fill colour and layer
-    const item: VecItem = { id, name: shortName, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1, ...(ops[0].fill ? { fill: ops[0].fill } : {}), ...(ops[0].lay != null ? { lay: ops[0].lay } : {}) }
+    const item: VecItem = { id, name: shortName, base, baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1, ...(ops[0].fill ? { fill: ops[0].fill } : {}), ...(ops[0].stroke ? { stroke: ops[0].stroke } : {}), ...(ops[0].lay != null ? { lay: ops[0].lay } : {}) }
     const at = vectors.findIndex((v) => selVecs.has(v.id))
     mutateVectors((prev) => { const rest = prev.filter((v) => !selVecs.has(v.id)); const idx = Math.min(at, rest.length); return [...rest.slice(0, idx), item, ...rest.slice(idx)] })
     setSelVecs(new Set([id]))
@@ -6410,6 +6410,12 @@ export default function App() {
                             )}
                           </span>
                         </label>
+                        <label>Line color
+                          <span className="pick">
+                            <input type="color" value={vectors.find((v) => layerOf(v) === l.id && v.stroke)?.stroke ?? '#8fd3ff'} title="Stroke colour of this layer's cut lines — like Illustrator's stroke swatch"
+                              onChange={(e) => setVectors((prev) => prev.map((v) => (layerOf(v) === l.id ? { ...v, stroke: e.target.value } : v)))} />
+                          </span>
+                        </label>
                       </div>
                     )
                   })()}
@@ -7226,6 +7232,14 @@ export default function App() {
                       type="color"
                       value={v.fill ?? '#888888'}
                       onChange={(e) => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, fill: e.target.value } : x)))}
+                    />
+                  </label>
+                  <label className="row" title="Line (stroke) colour — like Illustrator's stroke swatch">
+                    Line
+                    <input
+                      type="color"
+                      value={v.stroke ?? '#8fd3ff'}
+                      onChange={(e) => setVectors((prev) => prev.map((x) => (x.id === v.id ? { ...x, stroke: e.target.value } : x)))}
                     />
                   </label>
                   {v.fill && (
@@ -8118,7 +8132,7 @@ export default function App() {
               fill={v.fill ?? 'none'}
               fillRule="evenodd"
               fillOpacity={0.9}
-              stroke={selVecs.has(v.id) ? '#f0b95e' : '#8fd3ff'}
+              stroke={selVecs.has(v.id) ? '#f0b95e' : v.stroke ?? '#8fd3ff'}
               strokeWidth={(selVecs.has(v.id) ? 2 : 1.5) / (v.s * zoom)}
               pointerEvents="none"
             />
