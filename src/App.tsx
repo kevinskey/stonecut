@@ -6921,6 +6921,26 @@ export default function App() {
               Uniform rhythm
             </label>
           </div>
+          {/* A hole SMALLER than its stone can't seat one — and every pitch,
+              fill and spacing figure is computed from the hole, so a bad
+              value turns a trace into a carpet of sub-stone dots. Projects
+              carry their own size table, so warn and offer the repair. */}
+          {(() => {
+            const bad = Object.entries(sizes).filter(([, s]) => s.stoneMm && s.holeMm < s.stoneMm)
+            if (!bad.length) return null
+            return (
+              <div className="hint" style={{ border: '1px solid #7a4a2a', background: '#2a1f16', borderRadius: 6, padding: '6px 8px', margin: '0 0 8px' }}>
+                ⚠ {bad.map(([k]) => k).join(', ')} {bad.length === 1 ? 'has a hole' : 'have holes'} smaller than the stone — no stone can seat, and spacing is computed from the hole.
+                <div className="toolrow" style={{ marginTop: 6 }}>
+                  <button onClick={() => { setSizes({ ...DEFAULT_SIZES }); setStatus('Stone sizes reset to the industry standard (stone + 0.4 mm)') }}>
+                    Reset sizes to standard
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
+          <div className="grid2" style={{ display: 'none' }}>
+          </div>
 
           <div className={`stonegroup${stoneMode === 'fill' ? ' off' : ''}`}>
             <div className="stonegroup-head">Outline</div>
