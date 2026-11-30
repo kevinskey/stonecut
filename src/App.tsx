@@ -2537,17 +2537,6 @@ export default function App() {
       return next
     })
   }, [updateLayer])
-  // Right-click: "New layer from selection" — create the layer and move the
-  // selected stones / cut lines onto it in one gesture.
-  const newLayerFromSelection = useCallback(() => {
-    if (!selection.size && !selVecs.size) return
-    const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
-    const id = nextLayerId(layersRef.current)
-    const l = makeLayer(id, nextLayerName(layersRef.current), from)
-    setLayers((prev) => [...prev, l])
-    layersRef.current = [...layersRef.current, l] // the move reads the ref this same tick
-    moveSelectionToLayer(id)
-  }, [activeLayerId, moveSelectionToLayer, selection, selVecs])
   const addLayer = useCallback(() => {
     const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
     const id = nextLayerId(layersRef.current)
@@ -2596,6 +2585,17 @@ export default function App() {
     const what = [selection.size ? `${selection.size} stones` : '', selVecs.size ? `${selVecs.size} cut line${selVecs.size === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
     setStatus(`Moved ${what} to ${L.name} (${L.size}${L.fillSize !== L.size ? ` / fill ${L.fillSize}` : ''})`)
   }, [selection, selVecs, pushUndo, regenElement, elBoxOf])
+  // Right-click: "New layer from selection" — create the layer and move the
+  // selected stones / cut lines onto it in one gesture.
+  const newLayerFromSelection = useCallback(() => {
+    if (!selection.size && !selVecs.size) return
+    const from = layersRef.current.find((l) => l.id === activeLayerId) ?? layersRef.current[0]
+    const id = nextLayerId(layersRef.current)
+    const l = makeLayer(id, nextLayerName(layersRef.current), from)
+    setLayers((prev) => [...prev, l])
+    layersRef.current = [...layersRef.current, l] // the move reads the ref this same tick
+    moveSelectionToLayer(id)
+  }, [activeLayerId, moveSelectionToLayer, selection, selVecs])
   // Clicking an object jumps to its layer, so the panels always describe
   // what is selected and the next thing added lands beside it.
   useEffect(() => {
