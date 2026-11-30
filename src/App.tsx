@@ -1688,7 +1688,29 @@ export default function App() {
     const pts = multiColorPts(mcLayers)
     if (!pts.length) { setStatus('No stones — regions may be too small at this stone size'); return }
     const offsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
-    addGenerated(pts, offsetY) // no recipe: multi-color designs rescale via Scale %, not the handles
+    // One ELEMENT so the whole design still moves as a unit, but every colour
+    // gets its OWN LAYER (named by its hex): colours can then be hidden,
+    // locked, recoloured and re-sized independently in the Layers panel.
+    // No recipe: multi-color designs rescale via Scale %, not the handles.
+    const el = nextEl()
+    const colors: string[] = []
+    for (const p of pts) if (p.color && !colors.includes(p.color)) colors.push(p.color)
+    const base = nextLayerId(layersRef.current)
+    const layFor = new Map(colors.map((c, i) => [c, base + i] as const))
+    const fresh: Stone[] = pts.map((p) => ({
+      x: p.x + previewOffX,
+      y: p.y + offsetY,
+      size: p.size ?? curSize,
+      color: p.color,
+      layer: p.layer ?? 'outline',
+      el,
+      lay: layFor.get(p.color ?? '') ?? activeLayerId,
+    }))
+    mutate((prev) => [...prev, ...fresh])
+    setLayers((prev) => [
+      ...prev,
+      ...colors.map((c, i) => makeLayer(base + i, c, { size: curSize, fillSize, color: c, fillColor: c })),
+    ])
     const byColor = new Map<string, number>()
     for (const p of pts) byColor.set(p.color ?? '', (byColor.get(p.color ?? '') ?? 0) + 1)
     setPreviewBaseY(null); setPreviewOffX(10)
@@ -1698,11 +1720,11 @@ export default function App() {
     // artwork pops back up underneath the committed multi-colour design
     setImageFile(null)
     setStatus(
-      `Added ${pts.length} stones in ${byColor.size} colors — ` +
+      `Added ${pts.length} stones in ${byColor.size} colors, one layer each — ` +
       [...byColor.entries()].map(([c, n]) => `${n} ${c}`).join(', ') +
       ' · counts are in Production',
     )
-  }, [mcLayers, multiColorPts, previewBaseY, stones.length, bbox.maxY, addGenerated])
+  }, [mcLayers, multiColorPts, previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate])
 
   // ---------- canvas interactions ----------
   const svgRef = useRef<SVGSVGElement>(null)

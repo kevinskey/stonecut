@@ -85,10 +85,13 @@ export async function imageToRaster(
     let final = invert ? !isDesign : isDesign
     // cartoon linework: the drawing's own dark lines stay OPEN, the way a
     // hand-set design uses gaps to draw knuckles, creases and folds —
-    // filling over them turned an emoji into a blob
+    // filling over them turned an emoji into a blob. Ink is near-NEUTRAL
+    // dark; a dark saturated colour (navy, maroon) is a colour region of
+    // the artwork — carving it out shredded multi-colour logos.
     if (lineworkOpen && final && a >= 64) {
       const lum2 = 0.299 * r + 0.587 * g + 0.114 * b
-      if (lum2 < 70) final = false
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+      if (lum2 < 70 && chroma < 48) final = false
     }
     bin[i] = final ? 1 : 0
   }
@@ -621,7 +624,10 @@ function hasBlob(
 // Cartoon-art test: a SMALL share of near-black pixels inside a mostly
 // midtone design means the dark pixels are LINEWORK (knuckle lines, folds)
 // that should stay open. A large share means dark IS the art (a black
-// logo) and must keep its stones.
+// logo) and must keep its stones. Only near-NEUTRAL dark counts as ink:
+// a dark saturated colour (a navy outline band around a red letterform)
+// is a structural colour region, and treating it as linework carved it
+// out of the trace — the design collapsed to AA ghost rings.
 function lineworkShare(
   data: Uint8ClampedArray,
   n: number,
@@ -632,8 +638,10 @@ function lineworkShare(
   for (let i = 0; i < n; i++) {
     if (!isDesign(i)) continue
     design++
-    const lum = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]
-    if (lum < 70) dark++
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+    if (lum < 70 && chroma < 48) dark++
   }
   return design ? dark / design : 0
 }
