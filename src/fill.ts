@@ -3700,6 +3700,73 @@ export function fillStones(
       if (skel2[i2] && !seen2[i2] && nbrs2(i2).length === 1) chains2.push(walk2(i2))
     for (let i2 = 0; i2 < w * h; i2++)
       if (skel2[i2] && !seen2[i2]) chains2.push(walk2(i2)) // closed loops
+
+    // BRIDGE THIN BREAKS ("complete the line of holes when the vectors thin
+    // out"). A stroke that tapers below a raster pixel breaks the skeleton,
+    // and the bead run used to break with it. Tips that face each other
+    // across a small gap are joined by a synthetic connector and the run
+    // carries straight over the hairline — going over the line beats
+    // breaking the line of stones.
+    const bridged = new Set<number>()
+    {
+      const bridgeMaxPx = rhythm * 1.8 * pxPerMm
+      type Tip = { c: number; i2: number; x: number; y: number; tx: number; ty: number }
+      const tips: Tip[] = []
+      for (let c = 0; c < chains2.length; c++) {
+        const ch = chains2[c]
+        if (ch.length < 2) continue
+        for (const end of [0, 1]) {
+          const i2 = end ? ch[ch.length - 1] : ch[0]
+          if (nbrs2(i2).length > 1) continue // junction end, not a free tip
+          const k5 = Math.min(4, ch.length - 1)
+          const a2 = end ? ch[ch.length - 1 - k5] : ch[k5]
+          const x = i2 % w, y = (i2 - x) / w
+          const ax = a2 % w, ay = (a2 - ax) / w
+          const tl = Math.hypot(x - ax, y - ay) || 1
+          tips.push({ c, i2, x, y, tx: (x - ax) / tl, ty: (y - ay) / tl })
+        }
+      }
+      const links: { a: Tip; b: Tip; d: number }[] = []
+      for (let i = 0; i < tips.length; i++)
+        for (let j = i + 1; j < tips.length; j++) {
+          const a = tips[i], b = tips[j]
+          if (a.c === b.c) continue
+          const d = Math.hypot(b.x - a.x, b.y - a.y)
+          if (d < 2 || d > bridgeMaxPx) continue
+          const ux = (b.x - a.x) / d, uy = (b.y - a.y) / d
+          // both tips must point INTO the gap — the run continues straight
+          if (a.tx * ux + a.ty * uy < 0.3) continue
+          if (-(b.tx * ux + b.ty * uy) < 0.3) continue
+          links.push({ a, b, d })
+        }
+      links.sort((p2, q2) => p2.d - q2.d)
+      const root = chains2.map((_, i) => i)
+      const find2 = (a: number): number => { while (root[a] !== a) { root[a] = root[root[a]]; a = root[a] } return a }
+      for (const { a, b, d } of links) {
+        const ra = find2(a.c), rb = find2(b.c)
+        if (ra === rb) continue
+        const A = chains2[ra], B = chains2[rb]
+        // the tip must still be a live endpoint of its survivor chain
+        const headA = A[0] === a.i2, tailA = A[A.length - 1] === a.i2
+        const headB = B[0] === b.i2, tailB = B[B.length - 1] === b.i2
+        if ((!headA && !tailA) || (!headB && !tailB)) continue
+        const left = tailA ? A : [...A].reverse()
+        const right = headB ? B : [...B].reverse()
+        const conn: number[] = []
+        const n5 = Math.max(1, Math.round(d))
+        for (let s5 = 1; s5 < n5; s5++) {
+          const fx = Math.round(a.x + ((b.x - a.x) * s5) / n5)
+          const fy = Math.round(a.y + ((b.y - a.y) * s5) / n5)
+          if (fx < 0 || fy < 0 || fx >= w || fy >= h) continue
+          const ii = fy * w + fx
+          conn.push(ii)
+          bridged.add(ii)
+        }
+        chains2[ra] = [...left, ...conn, ...right]
+        chains2[rb] = []
+        root[rb] = ra
+      }
+    }
     let placed2 = 0
     // pixel i is MATERIAL over [i, i+1): its center is i+0.5 — sampling and
     // the final mm conversion both work in center space, or every bead
@@ -3744,7 +3811,7 @@ export function fillStones(
         px0 = x; py0 = y
         if (acc + 1e-9 < target) continue
         if (acc > target + Math.max(stepEff, rhythm) * 0.45) { placedN++; target += stepEff; continue }
-        if (!win(i2)) continue
+        if (!win(i2) && !bridged.has(i2)) continue
         // CENTER ACROSS THE STROKE ("holes must be centered in fills").
         // Scan 8 directions in pixel-CENTER space, take the NARROWEST
         // material chord (the true cross-stroke section at any angle) and
