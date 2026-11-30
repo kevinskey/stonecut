@@ -6743,9 +6743,18 @@ export default function App() {
               </p>
             </div>
           )}
-          <button className={`primary${pendingText ? ' urgent' : ''}`} disabled={!textOutput || !textPreview} onClick={addTextOutput}>
-            {addTextLabel}
-          </button>
+          {/* SELECTION TAKES PRECEDENCE: with cut lines selected, the panel's
+              primary action stones THEM at the settings above — not whatever
+              text preview happens to be alive. */}
+          {selVecs.size > 0 ? (
+            <button className="primary" onClick={() => stoneSelectedVectors(stoneMode ?? 'both')}>
+              {`Stone ${selVecs.size} selected line${selVecs.size === 1 ? '' : 's'} — ${(stoneMode ?? 'both') === 'both' ? 'outline + fill' : stoneMode === 'fill' ? 'fill only' : 'outline only'}`}
+            </button>
+          ) : (
+            <button className={`primary${pendingText ? ' urgent' : ''}`} disabled={!textOutput || !textPreview} onClick={addTextOutput}>
+              {addTextLabel}
+            </button>
+          )}
           {!textOutput && textPreview && (
             <p className="hint">
               The text has no stones yet because no Output is chosen.{' '}
