@@ -23,7 +23,8 @@ test('new projects and missing sizes still receive current defaults', () => {
   const loaded = mergeSavedSizes({ SS6: { stoneMm: 2, holeMm: 2.8 } })
   assert.deepEqual(loaded.SS10, DEFAULT_SIZES.SS10)
   assert.equal(loaded.SS6.holeMm, 2.8)
-  assert.equal(DEFAULT_SIZES.SS6.holeMm, 3)
+  // industry-standard defaults (stone max + 0.4mm) since 2026-11-30
+  assert.equal(DEFAULT_SIZES.SS6.holeMm, 2.5)
 })
 
 test('custom sizes and explicit stone diameters are preserved without mutating the input', () => {
