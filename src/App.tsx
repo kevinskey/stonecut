@@ -4487,6 +4487,7 @@ export default function App() {
           if (!data) throw new Error(`HTTP ${r.status}${r.status === 429 ? ' — their store rate-limited us, try again in a couple of minutes' : ''}`)
         }
       }
+      if (!data) throw new Error('no product data')
       const variants: { id: number; title: string; price: string }[] = data.product?.variants ?? []
       const bySize = new Map<string, number>()
       for (const row of bom) bySize.set(row.size, (bySize.get(row.size) ?? 0) + row.n)
