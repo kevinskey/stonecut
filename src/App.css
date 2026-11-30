@@ -606,24 +606,29 @@ details.sec summary { color: #b0bbd0; }
 /* Layers panel */
 .layers { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 6px; }
 .layer {
-  padding: 3px 6px 2px;
-  border: 1px solid #2b3240;
+  padding: 4px 7px 3px;
+  border: 1px solid #3a4356;
   border-radius: 8px;
-  background: #1d2230;
+  background: #232a3a;
   cursor: pointer;
 }
-.layer.active { border-color: #3b5bd9; background: #1b2340; box-shadow: inset 3px 0 0 #3b5bd9; }
-.layer.hidden { opacity: 0.55; }
+.layer:hover { border-color: #4a5670; }
+.layer.active { border-color: #5b7bd9; background: #243055; box-shadow: inset 3px 0 0 #5b7bd9, 0 0 0 1px #3b5bd955; }
+/* a hidden layer stays READABLE — the dashed border and dimmed name say
+   hidden; washing the whole card out made the panel illegible */
+.layer.hidden { background: #1b202c; border-style: dashed; }
+.layer.hidden .layer-name, .layer.hidden .layer-count { color: #8b96ab; }
 .layer-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .laybtn {
   width: 20px; height: 18px; padding: 0; flex: none; margin: 0;
   font-size: 11px; line-height: 1; border-radius: 5px;
+  background: #2b3345; border-color: #444f66; color: #c9d3e6;
 }
 .laybtn.off, .laybtn.on { color: #f0b95e; border-color: #4a3f22; }
-.layer-name { flex: 1; min-width: 0; font-weight: 600; color: #e8edf7; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name { flex: 1; min-width: 0; font-weight: 600; color: #f2f5fa; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layer.active .layer-name { color: #fff; }
 input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
-.layer-count { flex: none; font-size: 10px; color: #8b96ab; }
+.layer-count { flex: none; font-size: 10px; color: #9aa6bd; }
 .layer-more { width: auto; margin: 1px 0; padding: 1px 0; border: 0; background: none; color: #8b96ab; font-size: 10px; text-align: left; }
 .layer-more:hover { color: #c9d3e6; background: none; }
 /* Colour swatches hang off the colour square and open on hover. Kept in the
@@ -686,7 +691,7 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .stonegroup.off .stonegroup-head::after { content: ' — off'; color: #6c7690; }
 .stonegroup label:last-child { margin-bottom: 6px; }
 /* label text and its controls share ONE line — the stacked rows doubled every card's height */
-.layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 2px; display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 2px; display: flex; align-items: center; gap: 4px; font-size: 11px; color: #aeb8cc; }
 .layer-ctl .pick { display: flex; align-items: center; gap: 3px; margin-top: 0; flex: 1; min-width: 0; }
 .layer-ctl .pick input[type="color"] { width: 20px; height: 20px; padding: 0; border: 1px solid #313949; border-radius: 5px; background: #10131a; flex: none; }
 .layer-ctl .pick select { margin-top: 0; min-width: 0; padding: 2px 4px; font-size: 11px; }
