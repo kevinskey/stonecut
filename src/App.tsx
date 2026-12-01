@@ -980,6 +980,12 @@ export default function App() {
 
   // draw order: position in the layers array (later = on top)
   // Layers holding part of the current selection (fills the target dot).
+  // distinct stone sizes among the selected holes
+  const selSizes = useMemo(() => {
+    const s = new Set<string>()
+    for (const i of selection) { const st = stones[i]; if (st) s.add(st.size) }
+    return [...s].sort()
+  }, [selection, stones])
   const selLayerIds = useMemo(() => {
     const s = new Set<number>()
     for (const i of selection) { const st = stones[i]; if (st) s.add(layerOf(st)) }
@@ -7151,8 +7157,41 @@ export default function App() {
               </div>
             )
           })()}
-          <div className="grid2" style={{ display: 'none' }}>
-          </div>
+          {/* SELECTED STONES get their own size control. The field above
+              edits what a size KEY means (every SS6 hole in the project);
+              the layer cards set what a layer places next. Neither one
+              re-sizes the holes you have highlighted, which is what the
+              panel looks like it should do (Doc, 2026-12-01). */}
+          {selection.size > 0 && (
+            <div className="stonegroup">
+              <div className="stonegroup-head">
+                Selected
+                <span className="dim"> · {selection.size} hole{selection.size === 1 ? '' : 's'}{selSizes.length === 1 ? ` · ${selSizes[0]}` : selSizes.length ? ` · ${selSizes.join(', ')}` : ''}</span>
+              </div>
+              <div className="grid2">
+                <label>Stone size
+                  <select
+                    value={selSizes.length === 1 ? selSizes[0] : ''}
+                    onChange={(e) => {
+                      const k = e.target.value
+                      if (!k) return
+                      mutate((prev) => prev.map((st, i) => (selection.has(i) ? { ...st, size: k } : st)))
+                      setStatus(`${selection.size} hole${selection.size === 1 ? '' : 's'} set to ${k} (hole ${sizes[k]?.holeMm} mm) — Re-space evens them out`)
+                    }}
+                  >
+                    {selSizes.length !== 1 && <option value="">mixed…</option>}
+                    {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k} · {sizes[k].holeMm} mm</option>)}
+                  </select>
+                </label>
+                <label style={{ alignSelf: 'end' }}>
+                  <button
+                    title="Re-space the selection at its current size and the spacing above"
+                    onClick={() => respaceSelected()}
+                  >Re-space</button>
+                </label>
+              </div>
+            </div>
+          )}
 
           <div className={`stonegroup${stoneMode === 'fill' ? ' off' : ''}`}>
             <div className="stonegroup-head">Outline</div>
