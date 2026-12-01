@@ -5603,7 +5603,7 @@ export default function App() {
           const layFor = ensureColorLayers(sep.layers.map((L) => L.color))
           let made = 0, lines = 0
           for (const L of sep.layers) {
-            const smooth = smoothCutContours(L.contours)
+            const smooth = smoothCutContours(L.contours, 0.8, sepPx)
             if (!smooth.length) continue
             let mnX = Infinity, mnY = Infinity
             for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }

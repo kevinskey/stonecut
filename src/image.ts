@@ -409,16 +409,24 @@ export async function imageToCutContours(
   const raster = await imageToRaster(file, widthMm, threshold, invert, alphaKey, lineworkOpen, 8, 1)
   if (raster.contours.length > 600)
     throw new Error(`traces to ${raster.contours.length} regions — this reads as a photo; adjust Threshold until the subject is solid`)
-  return smoothCutContours(raster.contours, minAreaMm2)
+  return smoothCutContours(raster.contours, minAreaMm2, 8)
 }
 
 // Marching-squares output cuts as a staircase — Chaikin melts the steps into
 // the curve the artwork meant, RDP thins the result. Shared by the cut-line
 // tracer and the per-colour cut-line path.
-export function smoothCutContours(contours: Pt[][], minAreaMm2 = 0.8): Pt[][] {
+export function smoothCutContours(contours: Pt[][], minAreaMm2 = 0.8, pxPerMm = 8): Pt[][] {
+  // The thinning tolerance must be COARSER than the raster's own pixel or
+  // it cannot remove pixel staircase and anti-alias ripple — it preserves
+  // them as geometry. At 8 px/mm a pixel is 0.125mm, and the old fixed
+  // 0.08mm sat below it: a screenshot-sourced logo came back with 10,011
+  // points whose median segment was 0.10mm, every one of them a wobble on
+  // what should be a straight edge ("tracing is bad"). 1.2 px keeps real
+  // corners and detail far smaller than a stone while the noise goes.
+  const tol = Math.max(0.08, 1.2 / pxPerMm)
   return contours
     .filter((c) => c.length >= 3 && ringArea(c) >= minAreaMm2)
-    .map((c) => simplify(chaikinClosed(c, 2), 0.08))
+    .map((c) => simplify(chaikinClosed(c, 2), tol))
     .filter((c) => c.length >= 3)
 }
 
@@ -658,18 +666,41 @@ function lineworkShare(
   data: Uint8ClampedArray,
   n: number,
   isDesign: (i: number) => boolean,
+  w = 0,
+  h = 0,
 ): number {
   let design = 0
   let dark = 0
+  const mask = w && h ? new Uint8Array(w * h) : null
   for (let i = 0; i < n; i++) {
     if (!isDesign(i)) continue
     design++
     const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
     const lum = 0.299 * r + 0.587 * g + 0.114 * b
     const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-    if (lum < 70 && chroma < 48) dark++
+    if (lum < 70 && chroma < 48) { dark++; if (mask) mask[i] = 1 }
   }
-  return design ? dark / design : 0
+  if (!design) return 0
+  // DRAWN INK vs AN ANTI-ALIASED FRINGE. The share test alone called a
+  // flat two-colour logo "linework": blending a navy shape into white
+  // produces a thin band of dark, DESATURATED pixels along every edge,
+  // which looks exactly like ink to a lum+chroma test. Carving that band
+  // out (and the 1px opening that follows) chewed a ragged edge into the
+  // whole logo and the trace came back wobbly ("tracing is bad").
+  // The tell: a fringe HUGS the outside of the art, while a drawn crease
+  // or knuckle line sits inside it with design on both sides.
+  if (mask && dark > 0 && w && h) {
+    let edge = 0
+    const bg = (i: number) => !isDesign(i)
+    for (let y = 1; y < h - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x
+        if (!mask[i]) continue
+        if (bg(i - 1) || bg(i + 1) || bg(i - w) || bg(i + w)) edge++
+      }
+    if (edge / dark > 0.55) return 0 // a halo around the art, not ink in it
+  }
+  return dark / design
 }
 
 /**
@@ -733,7 +764,7 @@ export async function analyzeImage(
       if (lumOf(i) > 170) lightOpaque++
     }
     const mostlyDark = !forceAlphaKey && opaqueN > 0 && lightOpaque / opaqueN < 0.5
-    const share = lineworkShare(data, total, (i) => data[i * 4 + 3] >= 64)
+    const share = lineworkShare(data, total, (i) => data[i * 4 + 3] >= 64, w, h)
     const linework = share >= 0.02 && share <= 0.35
     if (mostlyDark) {
       return {
@@ -816,7 +847,7 @@ export async function analyzeImage(
     : lineworkShare(data, total, (i) => {
         if (data[i * 4 + 3] < 64) return false
         return 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2] < threshold
-      })
+      }, w, h)
   const linework = share >= 0.02 && share <= 0.35
   return {
     threshold,
