@@ -41,6 +41,16 @@ export function mergeSavedSizes(saved: unknown): Record<string, StoneSpec> {
     if (!v || typeof v.holeMm !== 'number') continue
     out[k] = { ...(DEFAULT_SIZES[k] ?? { stoneMm: v.holeMm - 0.5 }), ...v } as StoneSpec
   }
+  // SELF-REPAIR. A hole SMALLER than its stone cannot physically hold one —
+  // the stone is brushed into the hole — and every pitch, fill and spacing
+  // figure is computed from the hole, so one bad number turns a trace into
+  // a carpet of sub-stone dots and then blocks the cut as "holes too close".
+  // A project carrying such a value (SS6 saved at 1.0mm against a 2.0mm
+  // stone, 2026-12-01) is repaired to the standard clearance on load rather
+  // than carried forward as a setting nobody chose on purpose.
+  for (const [k, s] of Object.entries(out)) {
+    if (s.stoneMm > 0 && s.holeMm < s.stoneMm) out[k] = { ...s, holeMm: +(s.stoneMm + 0.4).toFixed(2) }
+  }
   return out
 }
 

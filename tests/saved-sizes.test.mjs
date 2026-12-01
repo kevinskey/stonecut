@@ -37,3 +37,12 @@ test('custom sizes and explicit stone diameters are preserved without mutating t
   loaded.SS6.holeMm = 9
   assert.equal(saved.SS6.holeMm, 2.8)
 })
+
+test('a hole smaller than its stone is repaired to the standard clearance', () => {
+  // physically impossible: the stone is brushed INTO the hole
+  const loaded = mergeSavedSizes({ SS6: { stoneMm: 2, holeMm: 1 } })
+  assert.equal(loaded.SS6.holeMm, 2.4)
+  // a legitimately larger hole is left exactly as saved
+  const wide = mergeSavedSizes({ SS6: { stoneMm: 2, holeMm: 3.2 } })
+  assert.equal(wide.SS6.holeMm, 3.2)
+})
