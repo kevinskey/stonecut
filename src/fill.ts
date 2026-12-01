@@ -3663,10 +3663,50 @@ export function fillStones(
     return true
   }
 
+  // Rescue/mono-run beads are DELIBERATE runs along a limb's centreline.
+  // The lonely-chain cull below groups by proximity at 1.6 rhythms, and a
+  // slender arm's 2-bead run sits further than that from the belly's
+  // lattice — so the cull ate exactly the arms the rescue had just filled
+  // ("STILL bad fill" on a hand-drawn star). Exempt them like dot stones.
+  const beadStones = new Set<Pt>()
+  // Bead proximity via a hash grid. The walker asks "is any stone within
+  // ~a rhythm of this candidate?" for every sample along every skeleton,
+  // and a linear scan over `out` made that O(n^2) — HELLO cost 1.3s once
+  // the rescue started walking full skeletons. Cell = rhythm, so one 3x3
+  // neighbourhood answers it.
+  const nearCell = Math.max(0.5, rhythm)
+  const nearGrid = new Map<string, Pt[]>()
+  const nearKey = (x: number, y: number) => `${Math.floor(x / nearCell)},${Math.floor(y / nearCell)}`
+  const nearAdd = (p: Pt) => {
+    const k = nearKey(p.x, p.y)
+    const b = nearGrid.get(k)
+    if (b) b.push(p); else nearGrid.set(k, [p])
+  }
+  // Sync LAZILY: this grid is declared above beadSkeleton (which needs it)
+  // but the lattice fills `out` afterwards. Seeding at declaration time
+  // left the grid empty, so the rescue saw lattice-served territory as
+  // free, re-centred every candidate and then had them rejected by the
+  // spacing index — 3x slower and a couple of stones adrift.
+  let nearSynced = 0
+  const nearSync = () => { for (; nearSynced < out.length; nearSynced++) nearAdd(out[nearSynced]) }
+  const nearAny = (x: number, y: number, r: number): boolean => {
+    const cx = Math.floor(x / nearCell), cy = Math.floor(y / nearCell)
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const b = nearGrid.get(`${cx + dx},${cy + dy}`)
+        if (!b) continue
+        for (const q of b) if (Math.hypot(q.x - x, q.y - y) < r) return true
+      }
+    return false
+  }
+  // Declared ABOVE beadSkeleton: the MONO-RUN path calls it and returns
+  // early, before the cull's own locals — a late declaration made every
+  // stroke-width fill-only shape throw on the temporal dead zone.
   // Bead the skeleton as ORDERED chains (endpoints first, leftover loops
   // after), stepping at the rhythm — even spacing by construction. Shared
   // by MONO-RUN fill and the narrow-stroke rescue.
   const beadSkeleton = (win: (i: number) => boolean): number => {
+    nearSync()
     const skel2 = skeletonize(grid.bin, w, h)
     const seen2 = new Uint8Array(w * h)
     const nbrs2 = (i2: number): number[] => {
@@ -3709,7 +3749,13 @@ export function fillStones(
     // breaking the line of stones.
     const bridged = new Set<number>()
     {
-      const bridgeMaxPx = rhythm * 1.8 * pxPerMm
+      // A near bridge needs only loose agreement; a LONG one must be nearly
+      // collinear. The flat 1.8-rhythm limit collapsed with the pitch — at a
+      // 1.5mm pitch it was 2.7mm, and a 3.9mm break in a small letter stayed
+      // open. Scaling the allowance with how straight the join is keeps
+      // neighbouring strokes from welding by accident.
+      const bridgeNearPx = rhythm * 1.8 * pxPerMm
+      const bridgeMaxPx = rhythm * 4 * pxPerMm
       type Tip = { c: number; i2: number; x: number; y: number; tx: number; ty: number }
       const tips: Tip[] = []
       for (let c = 0; c < chains2.length; c++) {
@@ -3735,8 +3781,9 @@ export function fillStones(
           if (d < 2 || d > bridgeMaxPx) continue
           const ux = (b.x - a.x) / d, uy = (b.y - a.y) / d
           // both tips must point INTO the gap — the run continues straight
-          if (a.tx * ux + a.ty * uy < 0.3) continue
-          if (-(b.tx * ux + b.ty * uy) < 0.3) continue
+          const align = Math.min(a.tx * ux + a.ty * uy, -(b.tx * ux + b.ty * uy))
+          const need = d <= bridgeNearPx ? 0.3 : 0.8
+          if (align < need) continue
           links.push({ a, b, d })
         }
       links.sort((p2, q2) => p2.d - q2.d)
@@ -3812,6 +3859,11 @@ export function fillStones(
         if (acc + 1e-9 < target) continue
         if (acc > target + Math.max(stepEff, rhythm) * 0.45) { placedN++; target += stepEff; continue }
         if (!win(i2) && !bridged.has(i2)) continue
+        // Cheap pre-filter: centring is 8 ray-marches per candidate and
+        // most candidates sit in lattice-served territory. Re-centring can
+        // only shift a bead about half a stroke, so a stone already much
+        // closer than the final 0.85-rhythm test will still block it.
+        if (nearAny(toMmX(x + 0.5), toMmY(y + 0.5), rhythm * 0.45)) continue
         // CENTER ACROSS THE STROKE ("holes must be centered in fills").
         // Scan 8 directions in pixel-CENTER space, take the NARROWEST
         // material chord (the true cross-stroke section at any angle) and
@@ -3843,10 +3895,12 @@ export function fillStones(
         }
         const q = { x: toMmX(qx), y: toMmY(qy) }
         if (!clearOfOutline(q)) continue
-        if (out.some((o) => Math.hypot(o.x - q.x, o.y - q.y) < rhythm * 0.85)) continue
+        if (nearAny(q.x, q.y, rhythm * 0.85)) continue
         if (!idx.canPlace(q)) continue
         idx.add(q)
         out.push(q)
+        nearAdd(q)
+        nearSynced = out.length
         beadStones.add(q)
         placed2++
         placedN++
@@ -4565,12 +4619,6 @@ export function fillStones(
   // regions never qualify (their skeleton is deep inside covered area), so
   // solid shapes keep the pure lattice.
   const dotStones = new Set<Pt>()
-  // Rescue/mono-run beads are DELIBERATE runs along a limb's centreline.
-  // The lonely-chain cull below groups by proximity at 1.6 rhythms, and a
-  // slender arm's 2-bead run sits further than that from the belly's
-  // lattice — so the cull ate exactly the arms the rescue had just filled
-  // ("STILL bad fill" on a hand-drawn star). Exempt them like dot stones.
-  const beadStones = new Set<Pt>()
   {
     const cm = new Uint8Array(w * h)
     // SCRIPT GLYPHS: when the lattice found almost nothing, the glyph is all
