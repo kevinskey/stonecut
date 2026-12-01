@@ -70,6 +70,40 @@ export function autoSmooth(p: BezPath, i: number): BezAnchor {
   if (!p.closed && (i === 0 || i === n - 1)) { tx = (next.x - prev.x) / 3; ty = (next.y - prev.y) / 3 }
   return { x: cur.x, y: cur.y, hi: { x: cur.x - tx, y: cur.y - ty }, ho: { x: cur.x + tx, y: cur.y + ty }, smooth: true }
 }
+/**
+ * Fit a curve through traced points, KEEPING corners sharp.
+ *
+ * smoothThroughPts makes every point a smooth anchor whose handles run along
+ * the chord between its neighbours. That is right for a hand-drawn stroke and
+ * wrong for a trace: at a star's 36° apex the handles point straight across
+ * the corner, so the curve loops past the point instead of turning at it.
+ * Here a direction change sharper than `cornerDeg` becomes a corner anchor
+ * with no handles, and smooth anchors have their handles capped to a third of
+ * the shorter neighbouring segment, which is the classic guard against a
+ * Catmull-Rom bulge on uneven spacing.
+ */
+export function traceCurve(pts: Pt[], closed: boolean, cornerDeg = 35): BezPath {
+  const n = pts.length
+  const p: BezPath = { a: pts.map(anchorAt), closed }
+  if (n < 3) return p
+  const cosLimit = Math.cos((cornerDeg * Math.PI) / 180)
+  p.a = pts.map((cur, i) => {
+    const prev = closed ? pts[(i - 1 + n) % n] : pts[Math.max(0, i - 1)]
+    const next = closed ? pts[(i + 1) % n] : pts[Math.min(n - 1, i + 1)]
+    const ux = cur.x - prev.x, uy = cur.y - prev.y
+    const vx = next.x - cur.x, vy = next.y - cur.y
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy)
+    if (lu < 1e-9 || lv < 1e-9) return anchorAt(cur)
+    if ((ux * vx + uy * vy) / (lu * lv) < cosLimit) return anchorAt(cur) // corner
+    let tx = next.x - prev.x, ty = next.y - prev.y
+    const tl = Math.hypot(tx, ty) || 1
+    const cap = Math.min(lu, lv) / 3
+    tx = (tx / tl) * cap; ty = (ty / tl) * cap
+    return { x: cur.x, y: cur.y, hi: { x: cur.x - tx, y: cur.y - ty }, ho: { x: cur.x + tx, y: cur.y + ty }, smooth: true }
+  })
+  return p
+}
+
 export function smoothThroughPts(pts: Pt[], closed: boolean): BezPath {
   const p: BezPath = { a: pts.map(anchorAt), closed }
   if (p.a.length < 3) return p

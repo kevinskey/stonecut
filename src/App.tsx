@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type opentype from 'opentype.js'
 import { DEFAULT_PRESETS, DEFAULT_SIZES } from './model'
 import { layerOf, makeLayer, nextLayerId, nextLayerName, resolveLayers } from './layers'
-import { anchorAt, autoSmooth, bezToBase, flattenPath, hasHandle, nearestOnPath, polylineToBez, simplifyPath, smoothThroughPts, splitAt, transformBez } from './bezier'
+import { anchorAt, autoSmooth, bezToBase, flattenPath, hasHandle, nearestOnPath, polylineToBez, simplifyPath, smoothThroughPts, splitAt, traceCurve, transformBez } from './bezier'
 import type { BezAnchor, BezPath } from './bezier'
 import type { Layer } from './layers'
 import type { MaterialPreset, Pt, Stone, StoneSpec } from './model'
@@ -5269,7 +5269,10 @@ export default function App() {
       bez = base.map((pl) => {
         const n2 = pl.length
         const isClosed = n2 > 2 && Math.hypot(pl[0].x - pl[n2 - 1].x, pl[0].y - pl[n2 - 1].y) < 1e-6
-        return smoothThroughPts(isClosed ? pl.slice(0, -1) : pl, isClosed)
+        // traceCurve, NOT smoothThroughPts: a trace has real corners (a
+        // star's apex, a letter's stem) and smoothing through them loops
+        // the curve past the point
+        return traceCurve(isClosed ? pl.slice(0, -1) : pl, isClosed)
       })
       base = bez.map(flattenPath)
     }
