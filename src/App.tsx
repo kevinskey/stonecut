@@ -3076,6 +3076,10 @@ export default function App() {
   // restore on release. setTool directly, NOT switchTool — a held ⌘ must
   // not finish or discard a pen path in progress.
   const cmdPrevToolRef = useRef<Tool | null>(null)
+  // Illustrator's tool letters. V/A/N keep StoneCut's own meanings (A is
+  // Add-a-hole here, N edits nodes); P and D are pen and freehand.
+  const TOOL_KEYS: Record<string, Tool> = { v: 'select', a: 'add', n: 'node', p: 'pen', d: 'draw' }
+  const springRef = useRef<{ key: string; from: Tool; at: number } | null>(null)
   const switchTool = useCallback((t: Tool) => {
     if (toolRef.current === 'pen' && t !== 'pen' && penPtsRef.current.length >= 2) finishPenRef.current(false)
     setTool(t)
@@ -4145,15 +4149,31 @@ export default function App() {
       if (!e.metaKey && !e.ctrlKey && (e.key === 'a' || e.key === 'A')) switchTool('add')
       // while ⌘ is springing the arrow, a stray letter must not re-arm a tool
       if (cmdPrevToolRef.current != null) return
-      if (!e.metaKey && !e.ctrlKey && (e.key === 'p' || e.key === 'P')) setTool('pen')
-      if (!e.metaKey && !e.ctrlKey && (e.key === 'd' || e.key === 'D')) switchTool('draw')
+      // SPRING-LOADED TOOLS (Illustrator CS6+): a tool key TAPPED switches,
+      // the same key HELD borrows the tool until release. The keyup handler
+      // decides which happened — a key still down after the repeat delay is
+      // a hold. Tap behaviour is unchanged, so V/A/N/P/D still just switch.
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && TOOL_KEYS[e.key.toLowerCase()] && !e.repeat) {
+        const want = TOOL_KEYS[e.key.toLowerCase()]
+        if (want !== toolRef.current) {
+          springRef.current = { key: e.key.toLowerCase(), from: toolRef.current, at: Date.now() }
+          if (want === 'pen') setTool('pen'); else switchTool(want)
+        }
+        return
+      }
+      // ⇧P cycles the pen's three modes. S, L and B used to do this, but
+      // Illustrator spends those on Scale, Ellipse and Paintbrush — reaching
+      // for one dropped you in the pen, which is why the pen felt like the
+      // default tool (Doc, 2026-12-01).
+      if (!e.metaKey && !e.ctrlKey && e.shiftKey && (e.key === 'P' || e.key === 'p')) {
+        setTool('pen')
+        setPenMode((m) => (m === 'bezier' ? 'curve' : m === 'curve' ? 'straight' : 'bezier'))
+        return
+      }
       // Pen shape straight from the keyboard: B = Bézier (curves with
       // handles), S = smooth curve through clicks, L = straight lines. Each
       // also picks up the pen, so B alone is "draw curves now". A path in
       // progress keeps its anchors and takes the new shape.
-      if (!e.metaKey && !e.ctrlKey && (e.key === 'b' || e.key === 'B')) { setPenMode('bezier'); setTool('pen'); setStatus('Pen: Bézier — click for corners, press-and-drag for curves (S smooth, L straight)') }
-      if (!e.metaKey && !e.ctrlKey && (e.key === 's' || e.key === 'S')) { setPenMode('curve'); setTool('pen'); setStatus('Pen: smooth curve through every click (B Bézier, L straight)') }
-      if (!e.metaKey && !e.ctrlKey && (e.key === 'l' || e.key === 'L')) { setPenMode('straight'); setTool('pen'); setStatus('Pen: straight segments (B Bézier, S smooth)') }
     }
     // Releasing ⌘ (or Ctrl) hands the previous tool back. A blur also
     // restores it: ⌘-Tab away with the key down and the keyup never lands.
@@ -4163,7 +4183,15 @@ export default function App() {
       cmdPrevToolRef.current = null
       setTool(t)
     }
-    const onKeyUp = (e: KeyboardEvent) => { if (e.key === 'Meta' || e.key === 'Control') restoreTool() }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Meta' || e.key === 'Control') restoreTool()
+      const sp = springRef.current
+      if (sp && e.key.toLowerCase() === sp.key) {
+        springRef.current = null
+        // held past the tap threshold → it was a borrow, hand the tool back
+        if (Date.now() - sp.at > 350) switchTool(sp.from)
+      }
+    }
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', restoreTool)
@@ -6548,24 +6576,49 @@ export default function App() {
       {showShortcuts && (
         <div className="shortcuts">
           <h3>Keyboard shortcuts</h3>
+          <p className="hint" style={{ margin: '0 0 8px' }}>
+            Tools and modifiers follow Adobe Illustrator: tap a letter to switch tools, <b>hold</b> it to borrow
+            one until you let go, and hold <b>⌘</b> any time for the selection arrow.
+          </p>
           <table><tbody>
-            <tr><td>Click</td><td>select a hole · drag to move</td></tr>
-            <tr><td>Shift-click</td><td>add to the selection</td></tr>
-            <tr><td>Shift-drag</td><td>move straight: level, plumb or 45°</td></tr>
-            <tr><td>Drag on board</td><td>box-select a group</td></tr>
-            <tr><td>Double-click</td><td>select the whole design (shows resize handles)</td></tr>
-            <tr><td>Arrows</td><td>nudge 0.5 mm · Shift: 5 mm</td></tr>
-            <tr><td>Delete</td><td>remove selected holes</td></tr>
+            <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>Tools</th></tr>
+            <tr><td>V · A · N</td><td>Select / move · Add or erase a hole · Edit nodes</td></tr>
+            <tr><td>P · D</td><td>Pen · Draw freehand</td></tr>
+            <tr><td>⇧P</td><td>cycle the pen: Bézier → smooth curve → straight</td></tr>
+            <tr><td>Hold a tool key</td><td>borrow that tool, release to go back (tap still switches)</td></tr>
+            <tr><td>Hold ⌘</td><td>the selection arrow, whatever tool you are in — a pen path in progress is kept</td></tr>
+            <tr><td>Esc</td><td>back to Select (cancels an unfinished path first)</td></tr>
+
+            <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>Draw freehand</th></tr>
+            <tr><td>⇧ Shift (hold)</td><td>straight run, snapped to 45° — release to resume curving</td></tr>
+            <tr><td>⌥ Option (hold)</td><td>smooth the curve as you draw</td></tr>
+            <tr><td>Finish near the start</td><td>closes the shape automatically</td></tr>
+
+            <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>Pen</th></tr>
+            <tr><td>Click · press-drag</td><td>corner anchor · smooth anchor with handles</td></tr>
+            <tr><td>⇧ Shift</td><td>constrain the new segment to 45°</td></tr>
+            <tr><td>Enter / double-click</td><td>finish · click the first anchor to close</td></tr>
+            <tr><td>Backspace</td><td>remove the last anchor</td></tr>
+
+            <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>Selecting and editing</th></tr>
+            <tr><td>Click · ⇧-click</td><td>select · add to the selection</td></tr>
+            <tr><td>Double-click</td><td>grab the whole design (shows resize handles)</td></tr>
+            <tr><td>⌥-click a stone</td><td>drill in and select that single hole</td></tr>
+            <tr><td>Drag on the board</td><td>box-select</td></tr>
+            <tr><td>⇧-drag</td><td>move level, plumb or 45°</td></tr>
+            <tr><td>⌥-drag</td><td>move without snapping</td></tr>
+            <tr><td>⇧ while resizing</td><td>keep the proportions</td></tr>
+            <tr><td>Arrows</td><td>nudge 0.5 mm · ⇧: 5 mm</td></tr>
+            <tr><td>Delete</td><td>remove the selection</td></tr>
+            <tr><td>⌘G / ⇧⌘G</td><td>group / ungroup</td></tr>
+            <tr><td>⌘C / ⌘V · ⌘D</td><td>copy / paste · duplicate 5 mm across</td></tr>
             <tr><td>⌘Z / ⌘⇧Z</td><td>undo / redo</td></tr>
             <tr><td>⌘A</td><td>select all</td></tr>
+
+            <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>View</th></tr>
+            <tr><td>F · ⌘0</td><td>fit the design · fit the sheet</td></tr>
             <tr><td>⌘+ / ⌘−</td><td>zoom in / out</td></tr>
             <tr><td>⌘-wheel / pinch</td><td>zoom at the cursor · plain wheel pans</td></tr>
-            <tr><td>F</td><td>fit design</td></tr>
-            <tr><td>⌘0</td><td>fit sheet</td></tr>
-            <tr><td>V / A / N</td><td>Select · Add/erase · Node tool</td></tr>
-            <tr><td>Alt-drag</td><td>move without snapping</td></tr>
-            <tr><td>⌘D</td><td>duplicate selection (5 mm offset)</td></tr>
-            <tr><td>⌘C / ⌘V</td><td>copy / paste selection</td></tr>
           </tbody></table>
           <button onClick={() => setShowShortcuts(false)}>Close</button>
         </div>
