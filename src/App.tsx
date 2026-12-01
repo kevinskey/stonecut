@@ -421,6 +421,12 @@ export default function App() {
   // Layers hold cut lines as well as stones, so a layer with no stones keeps
   // its stone size / colour controls folded away until they are asked for.
   const [stoneCtlOpen, setStoneCtlOpen] = useState<Set<number>>(new Set())
+  // The Lrisy swatches live IN the layer card, not in a popover over it
+  // (Doc, 2026-12-01): a floating menu anchored to the controls row dropped
+  // over the card BELOW it, so layer 1's swatches read as layer 2's. In flow
+  // the card simply grows, and it collapses with the card. One open at a
+  // time across the whole panel — two open grids is a wall of colour.
+  const [swatchOpen, setSwatchOpen] = useState<{ layer: number; which: 'color' | 'fillColor' } | null>(null)
   const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0]
   // SELECTION OWNS THE ACTIVE LAYER (Doc, 2026-11-30): "when an object is
   // selected so too must its layer be selected as well". Picking a stone
@@ -2943,12 +2949,37 @@ export default function App() {
   // Sampling floor in mm, so it stays a real distance at every zoom. Points
   // closer than this are sensor jitter, not intent.
   const STROKE_MIN_MM = 0.25
-  const strokePush = useCallback((p: Pt) => {
+  // Where a Shift-constrained run began; null when Shift is not held.
+  const shiftAnchorRef = useRef<number | null>(null)
+  const strokePush = useCallback((p: Pt, mods?: { shift?: boolean; smooth?: boolean }) => {
     const cur = strokeRef.current
     if (!cur) return
+    // SHIFT — constrain. From wherever Shift went down, the tail becomes a
+    // straight rubber band snapped to the nearest 45°, like a pencil held
+    // against a ruler. Releasing Shift resumes freehand from its end.
+    if (mods?.shift) {
+      if (shiftAnchorRef.current == null) shiftAnchorRef.current = Math.max(0, cur.length - 1)
+      const a = cur[shiftAnchorRef.current]
+      if (a) {
+        const dx = p.x - a.x, dy = p.y - a.y
+        const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+        const len = Math.hypot(dx, dy)
+        const q = { x: a.x + Math.cos(ang) * len, y: a.y + Math.sin(ang) * len }
+        cur.length = shiftAnchorRef.current + 1
+        cur.push(q)
+        setStroke([...cur])
+        return
+      }
+    } else if (shiftAnchorRef.current != null) {
+      shiftAnchorRef.current = null
+    }
     const last = cur[cur.length - 1]
-    if (last && Math.hypot(p.x - last.x, p.y - last.y) < STROKE_MIN_MM) return
-    cur.push(p)
+    // OPTION — smooth. Pull each new sample toward the previous one, so a
+    // shaky hand lands a calm curve instead of relying on the lift-time
+    // simplify to rescue it. The pointer still leads; the ink lags a little.
+    const q = mods?.smooth && last ? { x: last.x * 0.6 + p.x * 0.4, y: last.y * 0.6 + p.y * 0.4 } : p
+    if (last && Math.hypot(q.x - last.x, q.y - last.y) < STROKE_MIN_MM) return
+    cur.push(q)
     setStroke([...cur])
   }, [])
   /**
@@ -2962,6 +2993,7 @@ export default function App() {
   const finishStroke = useCallback(() => {
     const raw = strokeRef.current
     strokeRef.current = null
+    shiftAnchorRef.current = null
     setStroke(null)
     if (!raw || raw.length < 2) return
     const hole = sizes[curSize]?.holeMm ?? 3
@@ -3327,6 +3359,7 @@ export default function App() {
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) ae.blur()
       const p = toMm(e)
       if (tool === 'draw') {
+        shiftAnchorRef.current = null
         strokeRef.current = [p]
         setStroke([p])
         return
@@ -3604,7 +3637,7 @@ export default function App() {
       ;(window as unknown as Record<string, unknown>).__mvDbg = ((window as unknown as Record<string, number>).__mvDbg ?? 0) + 1
       // A stroke in progress owns the pointer outright — checked before every
       // other drag so nothing else can claim the move mid-stroke.
-      if (strokeRef.current) { strokePush(toMm(e)); return }
+      if (strokeRef.current) { strokePush(toMm(e), { shift: e.shiftKey, smooth: e.altKey }); return }
       const pd = previewDragRef.current
       if (pd) {
         const p = toMm(e)
@@ -3827,8 +3860,9 @@ export default function App() {
     if (strokeRef.current) {
       const native = e.nativeEvent
       const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : []
-      if (coalesced.length) for (const c of coalesced) strokePush(toMm(c))
-      else strokePush(toMm(e))
+      const mods = { shift: e.shiftKey, smooth: e.altKey }
+      if (coalesced.length) for (const c of coalesced) strokePush(toMm(c), mods)
+      else strokePush(toMm(e), mods)
       return
     }
     moveEvtRef.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey }
@@ -6135,7 +6169,7 @@ export default function App() {
       : tool === 'node'
         ? 'Click a cut-line object to edit its curve: drag an anchor to move it, drag a handle to bend the curve (Alt-drag moves one handle on its own), double-click an anchor to switch it between corner and smooth, double-click a segment to add an anchor, shift-click selects several, Delete removes the selected anchors. Diamonds are smooth anchors, squares are corners. Works on cut-line objects (pen paths, imported SVGs, shapes, text cut lines), not on stones.'
         : tool === 'draw'
-          ? 'Drag with a stylus, finger or mouse and stones bead along the stroke at the active layer\u2019s stone size and the Stones panel\u2019s spacing. Release to place them; the stroke is smoothed into a curve, so press N afterwards to adjust it.'
+          ? 'Drag with a stylus, finger or mouse and stones bead along the stroke at the active layer\u2019s stone size and the Stones panel\u2019s spacing. Hold \u21e7 Shift to draw a straight run snapped to 45\u00b0, \u2325 Option to smooth the curve as you draw (hold both to do either mid-stroke). Release to place them; press N afterwards to adjust the path.'
           : 'Click along the line you want \u2014 stones bead along it at the active layer\u2019s stone size and the Stones panel\u2019s spacing. Enter or double-click finishes, clicking the first point closes the loop, Backspace removes the last point, Esc cancels. Press V or Esc (with nothing drawn) to leave the pen.'
   const penHelp = penMode === 'bezier'
     ? 'B\u00e9zier: click to place a corner; press and drag to place a smooth anchor and pull its handles out, like Illustrator\u2019s pen. Click the first anchor to close. Press N afterwards to edit anchors and handles.'
@@ -6606,40 +6640,44 @@ export default function App() {
                     <button className="layer-more" title="Set this layer's stone size and colors before adding rhinestones to it"
                       onClick={(e) => { e.stopPropagation(); setStoneCtlOpen((prev) => new Set(prev).add(l.id)) }}>+ Stone settings</button>
                   )}
-                  {showStoneCtl && <div className="layer-ctl">
-                    <label>Outline
-                      <span className="pick">
-                        {/* The Lrisy swatches hang off the colour square and
-                            open on hover (focus-within covers keyboard and
-                            touch), instead of sitting open in the card and
-                            pushing every other layer down the panel. */}
-                        <span className="swatchpop" onClick={(e) => e.stopPropagation()}>
-                          <input type="color" value={l.color} title="Outline stone color — hover for the Lrisy swatches" onChange={(e) => setLayerColor(l.id, 'color', e.target.value)} />
-                          <span className="swatchmenu">
-                            <b>{l.name}</b> · outline colors
-                            <Swatches value={l.color} onPick={(c) => setLayerColor(l.id, 'color', c)} />
-                          </span>
+                  {showStoneCtl && <>
+                    <div className="layer-ctl">
+                      <label>Outline
+                        <span className="pick" onClick={(e) => e.stopPropagation()}>
+                          <input type="color" value={l.color} title="Outline stone color" onChange={(e) => setLayerColor(l.id, 'color', e.target.value)} />
+                          <button className={`swatchtog${swatchOpen?.layer === l.id && swatchOpen.which === 'color' ? ' on' : ''}`}
+                            aria-expanded={swatchOpen?.layer === l.id && swatchOpen.which === 'color'}
+                            title="Lrisy swatches for the outline stone"
+                            onClick={() => setSwatchOpen((o) => (o?.layer === l.id && o.which === 'color' ? null : { layer: l.id, which: 'color' }))}>▾</button>
+                          <select value={l.size} onChange={(e) => setLayerSize(l.id, 'size', e.target.value)}>
+                            {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
+                          </select>
                         </span>
-                        <select value={l.size} onChange={(e) => setLayerSize(l.id, 'size', e.target.value)}>
-                          {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
-                        </select>
-                      </span>
-                    </label>
-                    <label>Fill
-                      <span className="pick">
-                        <span className="swatchpop" onClick={(e) => e.stopPropagation()}>
-                          <input type="color" value={l.fillColor} title="Fill stone color — hover for the Lrisy swatches" onChange={(e) => setLayerColor(l.id, 'fillColor', e.target.value)} />
-                          <span className="swatchmenu">
-                            <b>{l.name}</b> · fill colors
-                            <Swatches value={l.fillColor} onPick={(c) => setLayerColor(l.id, 'fillColor', c)} />
-                          </span>
+                      </label>
+                      <label>Fill
+                        <span className="pick" onClick={(e) => e.stopPropagation()}>
+                          <input type="color" value={l.fillColor} title="Fill stone color" onChange={(e) => setLayerColor(l.id, 'fillColor', e.target.value)} />
+                          <button className={`swatchtog${swatchOpen?.layer === l.id && swatchOpen.which === 'fillColor' ? ' on' : ''}`}
+                            aria-expanded={swatchOpen?.layer === l.id && swatchOpen.which === 'fillColor'}
+                            title="Lrisy swatches for the fill stone"
+                            onClick={() => setSwatchOpen((o) => (o?.layer === l.id && o.which === 'fillColor' ? null : { layer: l.id, which: 'fillColor' }))}>▾</button>
+                          <select value={l.fillSize} onChange={(e) => setLayerSize(l.id, 'fillSize', e.target.value)}>
+                            {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
+                          </select>
                         </span>
-                        <select value={l.fillSize} onChange={(e) => setLayerSize(l.id, 'fillSize', e.target.value)}>
-                          {sizeKeys.map((k) => <option key={k} value={k} title={`hole ${sizes[k].holeMm} mm`}>{k}</option>)}
-                        </select>
-                      </span>
-                    </label>
-                  </div>}
+                      </label>
+                    </div>
+                    {/* IN FLOW, inside the card: the card grows and the cards
+                        below are pushed down, so the grid can never be read as
+                        belonging to a neighbouring layer. */}
+                    {swatchOpen?.layer === l.id && (
+                      <div className="swatchpanel" onClick={(e) => e.stopPropagation()}>
+                        <b>{l.name}</b> · {swatchOpen.which === 'color' ? 'outline' : 'fill'} colors
+                        <Swatches value={swatchOpen.which === 'color' ? l.color : l.fillColor}
+                          onPick={(c) => setLayerColor(l.id, swatchOpen.which, c)} />
+                      </div>
+                    )}
+                  </>}
                   {/* Cut-line layers can be PAINTED: the vector fill is the
                       display colour of the layer's shapes (even-odd, counters
                       stay open) — the cut is still the outline. */}
