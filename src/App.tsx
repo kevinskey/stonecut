@@ -3428,6 +3428,49 @@ export default function App() {
     setStatus(`Added ${pts.length} stones from ${closedPaths.length} shape${closedPaths.length === 1 ? '' : 's'} (${mode === 'both' ? 'outline + fill' : mode})${skipped ? ` — ${skipped} open line${skipped === 1 ? '' : 's'} skipped` : ''}. The cut line stays; Remove it in Vector cut if the template should be holes only`)
   }, [vectors, selVecs, stonesAlongPath, curSize, activeLayerId, pushUndo, nextEl, contoursToStones, stones.length, addGenerated, previewOffX])
 
+  // ---------- long press = right-click, for tablets ----------
+  // Select tool ONLY: in draw/pen/node a held stylus is the start of a
+  // stroke, not a menu. The press fires while the contact is still down, so
+  // the pending drag has to be torn down WITHOUT committing — otherwise a
+  // long press on empty board leaves a marquee, or drops a stone in add mode.
+  const LONG_PRESS_MS = 500
+  const LONG_PRESS_SLOP = 10 // screen px; a finger never holds perfectly still
+  const ctxGuardRef = useRef(0)
+  const openCtxRef = useRef<(x: number, y: number) => void>(() => {})
+  const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null)
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current) { window.clearTimeout(longPressRef.current.timer); longPressRef.current = null }
+  }, [])
+  const cancelCanvasGesture = useCallback(() => {
+    drag.current = null
+    vecDrag.current = null
+    vecResize.current = null
+    rotRef.current = null
+    snapRef.current = null
+    setSnapLines((prev) => (prev.x != null || prev.y != null ? {} : prev))
+    const rz = resizeRef.current
+    if (rz?.timer != null) window.clearTimeout(rz.timer)
+    resizeRef.current = null
+    setResizeBox(null)
+    marqueeRef.current = null
+    setMarquee(null)
+    if (svgRef.current) svgRef.current.style.cursor = ''
+  }, [])
+  const armLongPress = useCallback((e: React.PointerEvent) => {
+    cancelLongPress()
+    if (kindOf(e) === 'mouse') return // a mouse already has a real right-click
+    const { clientX, clientY } = e
+    const timer = window.setTimeout(() => {
+      longPressRef.current = null
+      cancelCanvasGesture()
+      // The finger is still down: its pointerup and the synthetic mousedown
+      // that follows would both close the menu immediately.
+      ctxGuardRef.current = performance.now() + 450
+      openCtxRef.current(clientX, clientY)
+    }, LONG_PRESS_MS)
+    longPressRef.current = { timer, x: clientX, y: clientY }
+  }, [cancelLongPress, cancelCanvasGesture])
+
   const onCanvasDown = useCallback(
     (e: React.PointerEvent) => {
       // button 0 is the left mouse button AND the only button a pen tip or a
@@ -3435,6 +3478,10 @@ export default function App() {
       // contact while keeping right/middle clicks out.
       if (e.button !== 0) return
       noteInputKind(e)
+      // Armed before the touch-navigation bail-out below, so a one-finger
+      // long press still opens the menu when fingers are set to pan.
+      if (tool === 'select') armLongPress(e)
+      else cancelLongPress()
       // Fingers navigate rather than draw whenever the gesture layer has
       // claimed them (two down, or one with finger-drawing off). It owns
       // pan/zoom; letting the drawing path also see those contacts is what
@@ -3941,6 +3988,10 @@ export default function App() {
   const moveEvtRef = useRef<{ clientX: number; clientY: number; altKey: boolean; shiftKey: boolean } | null>(null)
   const moveRafRef = useRef<number | null>(null)
   const onCanvasMove = useCallback((e: React.PointerEvent) => {
+    // Above the touch-navigation bail-out: a one-finger PAN must still kill a
+    // pending long press, or panning would fire the context menu.
+    const lp = longPressRef.current
+    if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > LONG_PRESS_SLOP) cancelLongPress()
     if (kindOf(e) === 'touch' && touchNavigates()) return
     // A freehand stroke skips the rAF throttle below and takes every sample.
     //
@@ -3968,6 +4019,7 @@ export default function App() {
   }, [processCanvasMove, strokePush, toMm, touchNavigates])
 
   const onCanvasUp = useCallback(() => {
+    cancelLongPress() // a tap that ended before 500 ms is just a tap
     // Lifting the stylus commits the stroke. Before the teardown below, so
     // finishStroke still sees it.
     if (strokeRef.current) { finishStroke(); return }
@@ -5971,12 +6023,11 @@ export default function App() {
   // Right-click selects what's under the cursor (like any design app) and
   // offers the edit actions that make sense for it.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; mm: Pt; kind: 'vec' | 'stones' | 'empty' } | null>(null)
-  const onCanvasContext = useCallback((e: React.MouseEvent) => {
-    // No right-click on a touchscreen, so everything reachable here must also
-    // be reachable from the toolbar or a long-press elsewhere.
-
-    e.preventDefault()
-    const p = toMm(e)
+  // Opened by right-click on a desktop and by a long press on a tablet —
+  // there is no right-click on a touchscreen, and without the long press
+  // everything in here is unreachable on the iPad.
+  const openCtxMenuAt = useCallback((clientX: number, clientY: number) => {
+    const p = toMm({ clientX, clientY })
     const slop = Math.max(0.5, slopPx() / zoom)
     const hit = pickStone(p, slop)
     if (hit !== -1) {
@@ -5985,7 +6036,7 @@ export default function App() {
         const el = stones[hit].el
         setSelection(el != null ? stonesOfEl(el) : new Set([hit]))
       }
-      setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'stones' })
+      setCtxMenu({ x: clientX, y: clientY, mm: p, kind: 'stones' })
       return
     }
     let bestV: number | null = null
@@ -5996,19 +6047,27 @@ export default function App() {
     }
     if (bestV != null) {
       if (!selVecs.has(bestV)) { setSelection(new Set()); setSelVecs(new Set([bestV])) }
-      setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'vec' })
+      setCtxMenu({ x: clientX, y: clientY, mm: p, kind: 'vec' })
       return
     }
-    setCtxMenu({ x: e.clientX, y: e.clientY, mm: p, kind: 'empty' })
+    setCtxMenu({ x: clientX, y: clientY, mm: p, kind: 'empty' })
   }, [toMm, zoom, pickStone, selection, stones, stonesOfEl, vectors, selVecs, slopPx])
+  const onCanvasContext = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    openCtxMenuAt(e.clientX, e.clientY)
+  }, [openCtxMenuAt])
+  // onCanvasDown is defined ABOVE this, so the long press reaches the opener
+  // through a ref (the same pattern as keyActionsRef).
+  openCtxRef.current = openCtxMenuAt
   useEffect(() => {
     if (!ctxMenu) return
-    const close = () => setCtxMenu(null)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    const close = () => { if (performance.now() >= ctxGuardRef.current) setCtxMenu(null) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null) }
     window.addEventListener('mousedown', close)
+    window.addEventListener('pointerdown', close)
     window.addEventListener('keydown', onKey)
     window.addEventListener('blur', close)
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); window.removeEventListener('blur', close) }
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey); window.removeEventListener('blur', close) }
   }, [ctxMenu])
 
   // ---------- menu bar ----------
