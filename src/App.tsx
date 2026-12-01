@@ -5249,7 +5249,7 @@ export default function App() {
     setSelVecs(new Set(made.map((m) => m.id)))
     setStatus(`Released ${released} hole${released === 1 ? '' : 's'} — outline and holes are separate objects; stone the outline to fill it solid`)
   }, [vectors, selVecs, mutateVectors])
-  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string, lay?: number) => {
+  const addVector = useCallback((paths: Pt[][], name: string, at?: Pt, fill?: string, lay?: number, curves = false) => {
     const closed = paths.map((pl) => {
       if (pl.length < 3) return pl
       const a = pl[0], b = pl[pl.length - 1]
@@ -5258,14 +5258,28 @@ export default function App() {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const pl of closed) for (const q of pl) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y) }
     if (!isFinite(minX)) { setStatus('Nothing to cut in that'); return null }
-    const base = closed.map((pl) => pl.map((q) => ({ x: q.x - minX, y: q.y - minY })))
+    let base = closed.map((pl) => pl.map((q) => ({ x: q.x - minX, y: q.y - minY })))
+    // A trace comes out of marching squares as a POLYLINE: zoom in and you
+    // see the straight runs between points ("why is this trace just lines
+    // and no curves?"). Fit a curve through them so the object is made of
+    // real Bézier segments — smooth at any zoom, and the Node tool gets
+    // handles to pull instead of a thousand corner points.
+    let bez: BezPath[] | undefined
+    if (curves) {
+      bez = base.map((pl) => {
+        const n2 = pl.length
+        const isClosed = n2 > 2 && Math.hypot(pl[0].x - pl[n2 - 1].x, pl[0].y - pl[n2 - 1].y) < 1e-6
+        return smoothThroughPts(isClosed ? pl.slice(0, -1) : pl, isClosed)
+      })
+      base = bez.map(flattenPath)
+    }
     const w = maxX - minX, h = maxY - minY
     const sc = Math.min(1, (boardWmm - 20) / w, (boardHmm - 20) / h)
     const id = vecSeq.current++
     const below = stones.length || vectors.length ? bbox.maxY + 10 : 10
     const y = at ? at.y : Math.max(10, Math.min(below, boardHmm - h * sc - 10))
     const x = at ? at.x : 10
-    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc, ...(fill ? { fill } : {}), ...(lay != null ? { lay } : {}) }])
+    mutateVectors((prev) => [...prev, { id, name, base, baseW: w, baseH: h, x, y, s: sc, ...(bez ? { bez } : {}), ...(fill ? { fill } : {}), ...(lay != null ? { lay } : {}) }])
     setSelVecs(new Set([id]))
     setSelection(new Set())
     return { id, w, h, scale: sc, lines: base.length }
@@ -5593,7 +5607,7 @@ export default function App() {
             if (!smooth.length) continue
             let mnX = Infinity, mnY = Infinity
             for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }
-            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color, layFor.get(L.color))
+            const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color, layFor.get(L.color), true)
             if (r) { made++; lines += r.lines }
           }
           // anything already added must not be doubled by the fallback trace
@@ -5616,7 +5630,7 @@ export default function App() {
       // exactly the margin.
       let tMinX = Infinity, tMinY = Infinity
       for (const pl of traced) for (const q of pl) { tMinX = Math.min(tMinX, q.x); tMinY = Math.min(tMinY, q.y) }
-      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn && isFinite(tMinX) ? { x: refBox.x + tMinX, y: refBox.y + tMinY } : undefined)
+      const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn && isFinite(tMinX) ? { x: refBox.x + tMinX, y: refBox.y + tMinY } : undefined, undefined, undefined, true)
       if (!r) return
       setStatus(`Traced ${r.lines} cut line${r.lines === 1 ? '' : 's'} · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm — the Nodes tool cleans up any rough spots`)
     } catch (e) {
@@ -6000,7 +6014,15 @@ export default function App() {
         splits.set(v.id, pieces)
       }
     }
-    if (!newIds.length) { setStatus('Nothing to ungroup — that object is one shape with no separate pieces'); return }
+    if (!newIds.length) {
+      // One outer contour with holes inside it IS one shape — Ungroup has
+      // nothing to separate. Release holes is the operation that applies.
+      const holey = ops.some((v) => v.base.length > 1)
+      setStatus(holey
+        ? 'That is one shape with holes inside it, so there are no separate pieces to ungroup — use Release holes to split the outline from its holes.'
+        : 'Nothing to ungroup — that object is a single contour.')
+      return
+    }
     mutateVectors((prev) =>
       prev.flatMap((n) => (splits.has(n.id) ? splits.get(n.id)! : [n])))
     setSelVecs(new Set(newIds))
