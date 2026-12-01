@@ -423,16 +423,31 @@ button.urgent {
 .menu-key { color: #8b96ab; font-size: 11px; margin-left: 18px; }
 .menu-sep { height: 1px; background: #343c50; margin: 5px 4px; }
 
+/* The full reference is long: the card SCROLLS inside the viewport, with
+   the title and Close pinned, rather than running off the bottom of the
+   screen. Two columns once there is room for them. */
 .shortcuts {
-  position: fixed; top: 44px; right: 16px; z-index: 60; width: 320px;
+  position: fixed; top: 44px; right: 16px; z-index: 60;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 60px);
+  display: flex; flex-direction: column;
   background: #232838; border: 1px solid #343c50; border-radius: 10px;
   padding: 12px 14px; box-shadow: 0 12px 30px #000a; font-size: 12px;
 }
-.shortcuts h3 { margin: 0 0 8px; font-size: 13px; color: #fff; }
+.shortcuts h3 { margin: 0 0 6px; font-size: 13px; color: #fff; flex: none; }
+.shortcuts > .hint { flex: none; }
 .shortcuts table { width: 100%; border-collapse: collapse; }
 .shortcuts td { padding: 3px 0; vertical-align: top; }
 .shortcuts td:first-child { color: #f0b95e; white-space: nowrap; padding-right: 12px; width: 1%; }
-.shortcuts button { margin-top: 10px; }
+.shortcuts th { color: #fff; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; border-bottom: 1px solid #343c50; padding-bottom: 2px; }
+/* the scrolling middle; the rule above keeps the header and button fixed */
+.shortcuts .scroll { overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; }
+.shortcuts button { margin-top: 10px; flex: none; }
+@media (min-width: 1100px) and (min-height: 760px) {
+  .shortcuts { width: 640px; }
+  .shortcuts .scroll { column-count: 2; column-gap: 20px; }
+  .shortcuts .scroll table { break-inside: avoid; }
+}
 
 /* ---------- in-app confirmation ---------- */
 .modal-backdrop {

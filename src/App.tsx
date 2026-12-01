@@ -6659,6 +6659,7 @@ export default function App() {
             Tools and modifiers follow Adobe Illustrator: tap a letter to switch tools, <b>hold</b> it to borrow
             one until you let go, and hold <b>⌘</b> any time for the selection arrow.
           </p>
+          <div className="scroll">
           <table><tbody>
             <tr><th colSpan={2} style={{ textAlign: 'left', paddingTop: 6 }}>Tools</th></tr>
             <tr><td>V · A · N</td><td>Select / move · Add or erase a hole · Edit nodes</td></tr>
@@ -6699,6 +6700,7 @@ export default function App() {
             <tr><td>⌘+ / ⌘−</td><td>zoom in / out</td></tr>
             <tr><td>⌘-wheel / pinch</td><td>zoom at the cursor · plain wheel pans</td></tr>
           </tbody></table>
+          </div>
           <button onClick={() => setShowShortcuts(false)}>Close</button>
         </div>
       )}
