@@ -5856,6 +5856,73 @@ export default function App() {
   // runs between them; the survivors are re-smoothed so what is left reads as
   // a curve rather than a polygon. The CUT path stays dense — it is
   // re-flattened from the new curve — so only the editing handles thin out.
+  // SMOOTH PATH. Simplify THINS a path (RDP drops points) — it keeps every
+  // lump it decides to keep, so a wobbly raster trace stays wobbly. Smoothing
+  // is the other operation: relax each point toward the line between its
+  // neighbours, repeatedly, which irons out trace facets while the shape
+  // holds its position. Corners above a threshold are pinned so letterforms
+  // keep their junctions instead of melting (Doc, 2026-12-01).
+  const smoothSelectedVectors = useCallback((passes: number) => {
+    const ops = vectors.filter((v) => selVecs.has(v.id))
+    if (!ops.length) { setStatus('Select a cut-line object first'); return }
+    // TAUBIN smoothing: a positive pass (λ) then a negative one (μ), which
+    // undoes the shrinkage plain averaging causes. Measured on a jittered
+    // circle: plain Laplacian ironed the wobble but pulled the radius in,
+    // so 14 passes ended FURTHER from the true circle than 6. The λ/μ pair
+    // keeps the size while the wobble still goes.
+    const LAMBDA = 0.5, MU = -0.53
+    const CORNER = Math.cos((62 * Math.PI) / 180) // sharper than this is a corner: pinned
+    const relax = (pl: Pt[], closed: boolean): Pt[] => {
+      let cur = pl
+      for (let it = 0; it < passes * 2; it++) {
+        const W = it % 2 === 0 ? LAMBDA : MU
+        const out: Pt[] = cur.map((p, i) => {
+          const isEnd = !closed && (i === 0 || i === cur.length - 1)
+          if (isEnd) return p
+          const a2 = cur[(i - 1 + cur.length) % cur.length]
+          const b2 = cur[(i + 1) % cur.length]
+          // pin real corners: the turn between the two edges is sharp
+          const ux = p.x - a2.x, uy = p.y - a2.y
+          const vx = b2.x - p.x, vy = b2.y - p.y
+          const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy)
+          if (lu > 1e-9 && lv > 1e-9) {
+            const cos = (ux * vx + uy * vy) / (lu * lv)
+            if (cos < CORNER) return p
+          }
+          return { x: p.x + ((a2.x + b2.x) / 2 - p.x) * W, y: p.y + ((a2.y + b2.y) / 2 - p.y) * W }
+        })
+        cur = out
+      }
+      return cur
+    }
+    const next = new Map<number, VecItem>()
+    for (const v of ops) {
+      const curves = vecPaths(v).map((pl) => {
+        const n = pl.length
+        const closed = n > 2 && Math.hypot(pl[0].x - pl[n - 1].x, pl[0].y - pl[n - 1].y) < 1e-6
+        const open = closed ? pl.slice(0, -1) : pl
+        if (open.length < 4) return smoothThroughPts(open, closed)
+        return smoothThroughPts(relax(open, closed), closed)
+      })
+      const flat = curves.map(flattenPath)
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (const c of flat) for (const q of c) {
+        minX = Math.min(minX, q.x); minY = Math.min(minY, q.y)
+        maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y)
+      }
+      if (!isFinite(minX)) continue
+      next.set(v.id, {
+        ...v,
+        base: flat.map((c) => c.map((q) => ({ x: q.x - minX, y: q.y - minY }))),
+        bez: transformBez(curves, (q) => ({ x: q.x - minX, y: q.y - minY })),
+        baseW: maxX - minX, baseH: maxY - minY, x: minX, y: minY, s: 1,
+      })
+    }
+    if (!next.size) { setStatus('Nothing to smooth'); return }
+    mutateVectors((prev) => prev.map((n) => next.get(n.id) ?? n))
+    setStatus(`Smoothed ${next.size} object${next.size === 1 ? '' : 's'} — run it again for more, ⌘Z to undo`)
+  }, [vectors, selVecs, mutateVectors])
+
   const simplifySelectedVectors = useCallback((tolMm: number) => {
     const ops = vectors.filter((v) => selVecs.has(v.id))
     if (!ops.length) { setStatus('Select a cut-line object first'); return }
@@ -6475,6 +6542,9 @@ export default function App() {
       'sep',
       { label: 'Group selection', shortcut: '⌘G', disabled: selVecs.size < 2 && !selection.size, onClick: groupSelection },
       { label: 'Ungroup — split into pieces', disabled: !selVecs.size, onClick: ungroup },
+      { label: 'Smooth path — light', disabled: !selVecs.size, onClick: () => smoothSelectedVectors(2) },
+      { label: 'Smooth path — medium', disabled: !selVecs.size, onClick: () => smoothSelectedVectors(6) },
+      { label: 'Smooth path — strong', disabled: !selVecs.size, onClick: () => smoothSelectedVectors(14) },
       { label: 'Simplify path — light', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.1) },
       { label: 'Simplify path — medium', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.25) },
       { label: 'Simplify path — strong', disabled: !selVecs.size, onClick: () => simplifySelectedVectors(0.6) },
@@ -7862,6 +7932,13 @@ export default function App() {
               >
                 Minus front — punch a hole
               </button>
+              <button
+                disabled={!selVecs.size}
+                title="Iron the wobble out of a traced path — click again for more. Sharp corners are kept."
+                onClick={() => smoothSelectedVectors(6)}
+              >
+                Smooth path
+              </button>
             </div>
           )}
           {vectors.length > 0 && (
@@ -9009,6 +9086,7 @@ export default function App() {
                       onClick: () => run(() => moveSelectionToLayer(l.id)),
                     })),
                   ] : []),
+                  { label: 'Smooth path', disabled: !selVecs.size, onClick: () => run(() => smoothSelectedVectors(6)) },
                   { label: 'Simplify path', disabled: !selVecs.size, onClick: () => run(() => simplifySelectedVectors(0.25)) },
                   { label: 'Rotate 90° CW', onClick: () => run(() => rotateSelection(90)) },
                   { label: 'Rotate 90° CCW', onClick: () => run(() => rotateSelection(-90)) },
