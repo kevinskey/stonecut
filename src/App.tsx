@@ -979,6 +979,13 @@ export default function App() {
   const holeOf = useCallback((s: Stone) => sizes[s.size]?.holeMm ?? 3, [sizes])
 
   // draw order: position in the layers array (later = on top)
+  // Layers holding part of the current selection (fills the target dot).
+  const selLayerIds = useMemo(() => {
+    const s = new Set<number>()
+    for (const i of selection) { const st = stones[i]; if (st) s.add(layerOf(st)) }
+    for (const v of vectors) if (selVecs.has(v.id)) s.add(layerOf(v))
+    return s
+  }, [selection, selVecs, stones, vectors])
   const layerRank = useMemo(() => {
     const m = new Map<number, number>()
     layers.forEach((l, i) => m.set(l.id, i))
@@ -2602,6 +2609,78 @@ export default function App() {
     setSelVecs(new Set())
     setStatus('New layer — pick its stone size, then add text, shapes or lines to it')
   }, [activeLayerId])
+  // ---- Illustrator Layers-panel behaviours (Doc, 2026-12-01) -------------
+  // Target: clicking a layer's target dot selects everything on it, the way
+  // clicking the circle at the right of an Illustrator layer row does.
+  const selectLayerContents = useCallback((id: number) => {
+    const picks = new Set<number>()
+    stonesRef.current.forEach((st, i) => { if (layerOf(st) === id) picks.add(i) })
+    const vecs = new Set(vectorsRef.current.filter((v) => layerOf(v) === id).map((v) => v.id))
+    if (!picks.size && !vecs.size) { setStatus('That layer is empty'); return }
+    setSelection(picks)
+    setSelVecs(vecs)
+    setActiveLayerId(id)
+    setStatus(`Selected everything on ${layersRef.current.find((l) => l.id === id)?.name ?? 'the layer'}`)
+  }, [])
+  // Solo / lock-others: ⌥-click the eye or the lock, as in Illustrator.
+  const soloLayer = useCallback((id: number) => {
+    const others = layersRef.current.filter((l) => l.id !== id)
+    const soloed = others.every((l) => !l.visible) && (layersRef.current.find((l) => l.id === id)?.visible ?? true)
+    setLayers((prev) => prev.map((l) => ({ ...l, visible: soloed ? true : l.id === id })))
+    setStatus(soloed ? 'All layers shown' : 'Soloed — ⌥-click the eye again to show the rest')
+  }, [])
+  const lockOthers = useCallback((id: number) => {
+    const others = layersRef.current.filter((l) => l.id !== id)
+    const already = others.every((l) => l.locked)
+    setLayers((prev) => prev.map((l) => ({ ...l, locked: already ? false : l.id !== id })))
+    setStatus(already ? 'All layers unlocked' : 'Locked every other layer')
+  }, [])
+  // Duplicate a layer AND its contents, dropped in just above the original.
+  const duplicateLayer = useCallback((id: number) => {
+    const src = layersRef.current.find((l) => l.id === id)
+    if (!src) return
+    pushUndo(stonesRef.current)
+    const nid = nextLayerId(layersRef.current)
+    const copy = { ...src, id: nid, name: `${src.name} copy` }
+    // stones keep their element grouping, remapped so the copy moves alone
+    const elMap = new Map<number, number>()
+    const fresh: Stone[] = []
+    for (const st of stonesRef.current) {
+      if (layerOf(st) !== id) continue
+      let el = st.el
+      if (el != null) {
+        if (!elMap.has(el)) elMap.set(el, nextEl())
+        el = elMap.get(el)
+      }
+      fresh.push({ ...st, lay: nid, el })
+    }
+    const vfresh = vectorsRef.current.filter((v) => layerOf(v) === id).map((v) => ({ ...v, id: vecSeq.current++, lay: nid }))
+    const next = [...stonesRef.current, ...fresh]
+    stonesRef.current = next
+    setStones(next)
+    if (vfresh.length) setVectors((prev) => [...prev, ...vfresh])
+    setLayers((prev) => { const i = prev.findIndex((l) => l.id === id); const out = [...prev]; out.splice(i + 1, 0, copy); return out })
+    setActiveLayerId(nid)
+    setStatus(`Duplicated ${src.name} — ${fresh.length} stones, ${vfresh.length} cut lines`)
+  }, [pushUndo, nextEl])
+  // Merge down: this layer's contents join the one beneath it in the stack,
+  // taking that layer's sizes and colours, and the emptied layer goes.
+  const mergeLayerDown = useCallback((id: number) => {
+    const idx = layersRef.current.findIndex((l) => l.id === id)
+    if (idx <= 0) { setStatus('Nothing below to merge into'); return }
+    const into = layersRef.current[idx - 1]
+    pushUndo(stonesRef.current)
+    const next = stonesRef.current.map((st) => (layerOf(st) === id
+      ? { ...st, lay: into.id, size: (st.layer ?? 'outline') === 'fill' ? into.fillSize : into.size, color: (st.layer ?? 'outline') === 'fill' ? into.fillColor : into.color }
+      : st))
+    stonesRef.current = next
+    setStones(next)
+    setVectors((prev) => prev.map((v) => (layerOf(v) === id ? { ...v, lay: into.id } : v)))
+    setLayers((prev) => prev.filter((l) => l.id !== id))
+    setActiveLayerId(into.id)
+    setStatus(`Merged into ${into.name} — ⌘Z undoes`)
+  }, [pushUndo])
+
   const deleteLayer = useCallback((id: number) => {
     if (layersRef.current.length < 2) return
     const name = layersRef.current.find((l) => l.id === id)?.name ?? 'layer'
@@ -6698,10 +6777,10 @@ export default function App() {
               return (
                 <div key={l.id} className={`layer${active ? ' active' : ''}${l.visible ? '' : ' hidden'}`} onClick={() => setActiveLayerId(l.id)}>
                   <div className="layer-head">
-                    <button className={`laybtn${l.visible ? '' : ' off'}`} title={l.visible ? 'Hide layer (hidden layers are not drawn or cut)' : 'Show layer'}
-                      onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { visible: !l.visible }) }}>{l.visible ? '👁' : '◌'}</button>
-                    <button className={`laybtn${l.locked ? ' on' : ''}`} title={l.locked ? 'Unlock layer' : 'Lock layer (still cuts, but can’t be selected or edited)'}
-                      onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { locked: !l.locked }) }}>{l.locked ? '🔒' : '🔓'}</button>
+                    <button className={`laybtn${l.visible ? '' : ' off'}`} title={`${l.visible ? 'Hide' : 'Show'} layer · ⌥-click to solo it`}
+                      onClick={(e) => { e.stopPropagation(); if (e.altKey) soloLayer(l.id); else updateLayer(l.id, { visible: !l.visible }) }}>{l.visible ? '👁' : '◌'}</button>
+                    <button className={`laybtn${l.locked ? ' on' : ''}`} title={`${l.locked ? 'Unlock' : 'Lock'} layer (locked still cuts) · ⌥-click to lock every other layer`}
+                      onClick={(e) => { e.stopPropagation(); if (e.altKey) lockOthers(l.id); else updateLayer(l.id, { locked: !l.locked }) }}>{l.locked ? '🔒' : '🔓'}</button>
                     <button className="laybtn" title="Raise layer — later layers draw on top"
                       onClick={(e) => { e.stopPropagation(); moveLayer(l.id, 1) }}>▲</button>
                     <button className="laybtn" title="Lower layer — earlier layers draw underneath"
@@ -6714,10 +6793,24 @@ export default function App() {
                       <span className="layer-name" title="Double-click to rename" onDoubleClick={() => setRenamingLayer(l.id)}>{l.name}</span>
                     )}
                     <span className="layer-count">{tally}</span>
+                    {/* Illustrator's target circle: click to select everything
+                        on the layer; it fills when the layer holds part of the
+                        current selection. */}
+                    <button
+                      className={`laybtn${selLayerIds.has(l.id) ? ' on' : ''}`}
+                      title="Select everything on this layer"
+                      onClick={(e) => { e.stopPropagation(); selectLayerContents(l.id) }}
+                    >{selLayerIds.has(l.id) ? '◉' : '○'}</button>
                   </div>
                   {!showStoneCtl && (
                     <button className="layer-more" title="Set this layer's stone size and colors before adding rhinestones to it"
                       onClick={(e) => { e.stopPropagation(); setStoneCtlOpen((prev) => new Set(prev).add(l.id)) }}>+ Stone settings</button>
+                  )}
+                  {active && (
+                    <div className="toolrow" style={{ marginTop: 2 }} onClick={(e) => e.stopPropagation()}>
+                      <button style={{ fontSize: 10, padding: '2px 6px' }} title="Copy this layer and everything on it" onClick={() => duplicateLayer(l.id)}>Duplicate</button>
+                      <button style={{ fontSize: 10, padding: '2px 6px' }} title="Move this layer's objects onto the layer below, then remove it" onClick={() => mergeLayerDown(l.id)}>Merge down</button>
+                    </div>
                   )}
                   {showStoneCtl && <>
                     <div className="layer-ctl">
