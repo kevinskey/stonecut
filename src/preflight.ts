@@ -22,7 +22,7 @@ export function preflight(job: Job, gapMm = 0.5): string[] {
     outside ||= p.some((q) => q.x < -1e-6 || q.y < -1e-6 || q.x > job.widthMm + 1e-6 || q.y > job.heightMm + 1e-6)
   }
   if (outside) issues.push('Cut geometry extends beyond the job area. Move it inward or increase the job area/margin.')
-  if (!issues.length && job.stones.length && findOverlaps(job.stones, (s) => job.sizes[s.size].holeMm, Math.max(0.5, gapMm)).involved.length) issues.push('Template holes are too close. Use Production → Check spacing to resolve conflicts before cutting.')
+  if (!issues.length && job.stones.length && findOverlaps(job.stones, (s) => job.sizes[s.size].holeMm, Math.max(0.5, gapMm)).involved.length) issues.push('Template holes are too close to cut.')
   return issues
 }
 

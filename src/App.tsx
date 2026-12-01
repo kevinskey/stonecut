@@ -8220,7 +8220,19 @@ export default function App() {
               Part of the design sits outside the {boardWIn}″ × {boardHIn}″ artboard. Move it back inside or enlarge the loaded media area before cutting.
             </p>
           )}
-          {cutBlocked && <p className="modal-warn" role="alert">{frameOutside ? frameWarning : conditionIssue || cutIssues.join(' ')}</p>}
+          {cutBlocked && (
+            <p className="modal-warn" role="alert">
+              {frameOutside ? frameWarning : conditionIssue || cutIssues.join(' ')}
+              {!frameOutside && !conditionIssue && spacingAudit.removal.length > 0 && (
+                <>
+                  {' '}
+                  <button style={{ width: 'auto', padding: '2px 8px', fontSize: 11, marginTop: 4 }} onClick={fixOverlaps}>
+                    Fix spacing — remove {spacingAudit.removal.length}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           <div className="toolrow">
             <button disabled={!cutCount || cutBlocked} onClick={() => { try { download(`stonecut-${cutLayerSlug}.plt`, cutData()) } catch (e) { setStatus(e instanceof Error ? e.message : String(e)) } }}>Download .plt</button>
             <button disabled={!cutCount || cutBlocked} onClick={() => download(`stonecut-${cutLayerSlug}.svg`, toSVG(framedCutJob), 'image/svg+xml')}>SVG (Cricut)</button>
@@ -8338,6 +8350,28 @@ export default function App() {
             <p className="modal-warn" role="alert" style={{ margin: '6px 0 0' }}>
               {frameOutside ? frameWarning : conditionIssue || cutIssues.join(' ')}
               {!frameOutside && !conditionIssue && offBoard && ' Part of the design is off the media — Edit → Select all, then drag it back on, or delete the stray stones. To cut only the vinyl lines, click them on the board first.'}
+              {/* Don't send the operator hunting through a panel for a fix
+                  the app can apply itself (Doc, 2026-12-01). */}
+              {!frameOutside && !conditionIssue && spacingAudit.removal.length > 0 && (
+                <>
+                  {' '}
+                  <button
+                    style={{ width: 'auto', padding: '2px 8px', fontSize: 11, marginTop: 4 }}
+                    title={`Removes the ${spacingAudit.removal.length} stones that crowd a neighbour — ⌘Z undoes`}
+                    onClick={fixOverlaps}
+                  >
+                    Fix spacing — remove {spacingAudit.removal.length}
+                  </button>
+                  {' '}
+                  <button
+                    style={{ width: 'auto', padding: '2px 8px', fontSize: 11, marginTop: 4 }}
+                    title="Select the crowded stones on the board so you can judge them yourself"
+                    onClick={showOverlaps}
+                  >
+                    Show me
+                  </button>
+                </>
+              )}
             </p>
           )}
         </div>
