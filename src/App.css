@@ -631,37 +631,30 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .layer-count { flex: none; font-size: 10px; color: #9aa6bd; }
 .layer-more { width: auto; margin: 1px 0; padding: 1px 0; border: 0; background: none; color: #8b96ab; font-size: 10px; text-align: left; }
 .layer-more:hover { color: #c9d3e6; background: none; }
-/* Colour swatches hang off the colour square and open on hover. Kept in the
-   flow of the layer card (position: relative on the square's wrapper) so the
-   card does not grow when they open. focus-within keeps it reachable from the
-   keyboard and from a tap, where there is no hover. */
-.swatchpop { display: inline-flex; }
-/* Both popovers hang off the CONTROLS ROW, not off their own square, so
-   Stones and Fill drop from the same left edge and span the same width.
-   Anchoring each to its square put the Fill one half a panel to the right,
-   where the panel's overflow (overflow-y forces horizontal clipping too)
-   sliced it off. */
-.swatchmenu {
-  display: none;
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 2px);
-  left: 0;
-  right: 0;
-  padding: 8px 10px 10px;
+/* The Lrisy swatches are a BLOCK INSIDE the layer card, not a popover over
+   it. A floating menu anchored to the controls row dropped across the card
+   below it, so one layer's swatches read as its neighbour's. In flow the card
+   grows, the cards below move down, and the grid collapses with the card.
+   A hover trigger is wrong here for the same reason it is wrong on the iPad:
+   it would resize the panel as the pointer crosses it, and coarse pointers
+   have no hover at all. The ▾ button toggles it. */
+.swatchtog {
+  width: 12px; height: 20px; padding: 0; flex: none; margin: 0;
+  font-size: 8px; line-height: 1; border-radius: 4px;
+  background: #2b3345; border-color: #444f66; color: #9aa6bd;
+}
+.swatchtog.on { background: #3b5bd9; border-color: #5b7bd9; color: #fff; }
+.swatchpanel {
+  margin: 4px 0 2px;
+  padding: 7px 8px 8px;
   background: #1c2130;
   border: 1px solid #38415a;
-  border-radius: 9px;
-  box-shadow: 0 10px 30px #0009;
+  border-radius: 8px;
   font-size: 11px;
   color: #8b96ab;
   cursor: default;
 }
-.swatchmenu b { color: #e8edf7; }
-/* the gap between the square and the menu would drop the hover on the way
-   down; a transparent bridge spans it */
-.swatchmenu::before { content: ''; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
-.swatchpop:hover .swatchmenu, .swatchpop:focus-within .swatchmenu { display: block; }
+.swatchpanel b { color: #e8edf7; }
 
 .layer-ctl { display: flex; gap: 6px; margin-top: 2px; position: relative; }
 
@@ -692,7 +685,7 @@ input.layer-name { margin: 0; padding: 3px 6px; font-weight: 600; }
 .stonegroup label:last-child { margin-bottom: 6px; }
 /* label text and its controls share ONE line — the stacked rows doubled every card's height */
 .layer-ctl > label { flex: 1; min-width: 0; margin-bottom: 2px; display: flex; align-items: center; gap: 4px; font-size: 11px; color: #aeb8cc; }
-.layer-ctl .pick { display: flex; align-items: center; gap: 3px; margin-top: 0; flex: 1; min-width: 0; }
+.layer-ctl .pick { display: flex; align-items: center; gap: 2px; margin-top: 0; flex: 1; min-width: 0; }
 .layer-ctl .pick input[type="color"] { width: 20px; height: 20px; padding: 0; border: 1px solid #313949; border-radius: 5px; background: #10131a; flex: none; }
 .layer-ctl .pick select { margin-top: 0; min-width: 0; padding: 2px 4px; font-size: 11px; }
 
