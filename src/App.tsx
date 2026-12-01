@@ -3071,6 +3071,11 @@ export default function App() {
   finishPenRef.current = finishPen
   const toolRef = useRef(tool)
   toolRef.current = tool
+  // ⌘ HELD = the selection arrow, Illustrator-style (Doc, 2026-12-01).
+  // Spring-loaded: remember the tool, show select while the key is down,
+  // restore on release. setTool directly, NOT switchTool — a held ⌘ must
+  // not finish or discard a pen path in progress.
+  const cmdPrevToolRef = useRef<Tool | null>(null)
   const switchTool = useCallback((t: Tool) => {
     if (toolRef.current === 'pen' && t !== 'pen' && penPtsRef.current.length >= 2) finishPenRef.current(false)
     setTool(t)
@@ -4110,6 +4115,10 @@ export default function App() {
         const [nx, ny] = nudge
         mutateVectors((prev) => prev.map((v) => (selVecs.has(v.id) ? { ...v, x: v.x + nx * step, y: v.y + ny * step } : v)))
       }
+      if ((e.key === 'Meta' || e.key === 'Control') && cmdPrevToolRef.current == null && toolRef.current !== 'select') {
+        cmdPrevToolRef.current = toolRef.current
+        setTool('select')
+      }
       if ((e.metaKey || e.ctrlKey) && (e.key === 'g' || e.key === 'G')) {
         e.preventDefault()
         const ka = keyActionsRef.current
@@ -4134,6 +4143,8 @@ export default function App() {
       if (!e.metaKey && !e.ctrlKey && (e.key === 'v' || e.key === 'V')) switchTool('select')
       if (!e.metaKey && !e.ctrlKey && (e.key === 'n' || e.key === 'N')) switchTool('node')
       if (!e.metaKey && !e.ctrlKey && (e.key === 'a' || e.key === 'A')) switchTool('add')
+      // while ⌘ is springing the arrow, a stray letter must not re-arm a tool
+      if (cmdPrevToolRef.current != null) return
       if (!e.metaKey && !e.ctrlKey && (e.key === 'p' || e.key === 'P')) setTool('pen')
       if (!e.metaKey && !e.ctrlKey && (e.key === 'd' || e.key === 'D')) switchTool('draw')
       // Pen shape straight from the keyboard: B = Bézier (curves with
@@ -4144,8 +4155,23 @@ export default function App() {
       if (!e.metaKey && !e.ctrlKey && (e.key === 's' || e.key === 'S')) { setPenMode('curve'); setTool('pen'); setStatus('Pen: smooth curve through every click (B Bézier, L straight)') }
       if (!e.metaKey && !e.ctrlKey && (e.key === 'l' || e.key === 'L')) { setPenMode('straight'); setTool('pen'); setStatus('Pen: straight segments (B Bézier, S smooth)') }
     }
+    // Releasing ⌘ (or Ctrl) hands the previous tool back. A blur also
+    // restores it: ⌘-Tab away with the key down and the keyup never lands.
+    const restoreTool = () => {
+      if (cmdPrevToolRef.current == null) return
+      const t = cmdPrevToolRef.current
+      cmdPrevToolRef.current = null
+      setTool(t)
+    }
+    const onKeyUp = (e: KeyboardEvent) => { if (e.key === 'Meta' || e.key === 'Control') restoreTool() }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', restoreTool)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', restoreTool)
+    }
   }, [selection, stones, vectors, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews, slopPx])
 
   // ---------- material presets ----------
