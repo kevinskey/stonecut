@@ -23,6 +23,31 @@ npm run dev     # http://localhost:5173 — use Chrome or Edge (WebUSB)
    Dark areas get stones (check Invert for the opposite).
 4. **Edit** — Add/erase mode places or removes single stones; Select mode
    drags them. ⌘Z undo, ⌘A select all, Delete removes.
+
+### Selecting on the board
+
+New text, an image trace or a multi-color trace first appears as a
+**preview**: it follows the Text / Image settings and is not an object yet.
+It works like an Illustrator text box:
+
+| You do | What happens |
+| --- | --- |
+| Drag the preview | Moves it; it stays a preview |
+| Tap / click the preview | It is added and selected |
+| Enter or Esc in the Text box | The text is added and selected |
+| Click anywhere else | It is added where it sits, nothing selected. That click is spent; the next one selects as usual |
+| Delete with nothing selected | Discards the preview |
+
+Shapes skip the preview: Add puts the shape on the board already selected.
+Once added, everything selects the same way with the Select tool:
+
+- A click on any stone, or inside the object's outline (the hollow of an O),
+  selects the whole object. Alt-click picks one stone.
+- A click on or near a cut line selects that line.
+- Shift-click adds to or removes from the selection; a drag from empty board
+  draws a selection box.
+- Selecting a text object loads it back into the Text panel, and edits there
+  re-stone it in place. Deselect before typing a new design.
 5. **Material** — presets store force/speed/passes (saved in the browser).
    CE6000 range: force 1–38, speed 1–64.
 6. **Place** — the board is the loaded vinyl, ruled in inches from the

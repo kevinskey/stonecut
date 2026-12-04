@@ -44,7 +44,7 @@ import { preflight, validateConditions } from './preflight'
 import { safeStorage } from './storage'
 import { coarsePointer, hasWebUSB } from './platform'
 import type { PointerKind } from './pointer'
-import { TouchTracker, handleScale, kindOf, pinchZoomFactor, slopScale } from './pointer'
+import { TouchTracker, dragThreshold, handleScale, kindOf, pinchZoomFactor, slopScale } from './pointer'
 import { saveProjectVersion, listProjectVersions, readProjectVersion } from './project-history'
 import type { VersionSummary } from './project-history'
 import './App.css'
@@ -1128,7 +1128,9 @@ export default function App() {
     // and the committed stones — at the image's OLD position.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageFile, refAspect, refBox.x, refBox.y])
-  const previewDragRef = useRef<{ x: number; y: number } | null>(null)
+  // x/y: last pointer position (mm). cx/cy: where the press began (client
+  // px), so a press that never travels counts as a TAP on the preview.
+  const previewDragRef = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null)
   // Previews aren't selectable objects, so Delete had nothing to grab —
   // this is what "delete" means when only previews are on the board.
   const discardPreviews = useCallback(() => {
@@ -1198,6 +1200,16 @@ export default function App() {
   const pendingText = previewLive ? previewStones?.length ?? 0 : 0
   const pendingImage = imagePreview?.length ?? 0
   const pending = pendingText + pendingImage
+  // Every preview that can become an object, including text set as cut lines
+  // only (it has no stones, so `pending` above never counts it). Text with no
+  // output chosen yet is just a font sample: it has nothing to become.
+  const textPending = previewLive && !!textPreview && !!textOutput
+  const previewOnBoard = textPending || pendingImage > 0
+  // commitPreviews is declared far below the canvas handlers that call it
+  const commitPreviewsRef = useRef<(after: 'select' | 'deselect' | 'keep') => Promise<boolean>>(async () => false)
+  // An image trace commits asynchronously; until it lands, a second click
+  // must not commit it again or start a drag over the old board.
+  const committingRef = useRef(false)
   // A change to the TEXT itself (words, font, height, spacing) is a new
   // design: show the preview again. Stone/fill setting changes are handled
   // further down — they re-stone the design already on the board instead.
@@ -1519,9 +1531,9 @@ export default function App() {
     [activeLayer, gap, fillGap, sizes, uniformRhythm, outlineDesign, outlineStyle, fillStyle],
   )
 
-  const generateText = useCallback(() => {
-    if (!font) { setStatus('Upload a font file first (.ttf/.otf)'); return }
-    if (!textPreview) { setStatus('Type some text first'); return }
+  const generateText = useCallback((): number | null => {
+    if (!font) { setStatus('Upload a font file first (.ttf/.otf)'); return null }
+    if (!textPreview) { setStatus('Type some text first'); return null }
     // the preview's contours already carry the arc bend
     const { contours } = textPreview
     const pts = contoursToStones(contours, textMode)
@@ -1538,6 +1550,7 @@ export default function App() {
     setPreviewBaseY(null); setPreviewOffX(10)
     setPreviewLive(false)
     setStatus(`Added ${pts.length} stones from text`)
+    return pts.length ? el : null
   }, [font, fontName, selFont, weight, text, textHeight, letterSpacing, textBend, textPreview, textMode, contoursToStones, stones.length, bbox.maxY, previewBaseY, addGenerated])
 
   const generateShape = useCallback(() => {
@@ -1641,8 +1654,8 @@ export default function App() {
   // moves as a unit, but every colour gets its OWN LAYER (named by its hex)
   // so colours can be hidden, locked, recoloured and re-sized independently.
   // No recipe: multi-color designs rescale via Scale %, not the handles.
-  const commitColorPts = useCallback((pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[]): boolean => {
-    if (!pts.length) { setStatus('No stones — regions may be too small at this stone size'); return false }
+  const commitColorPts = useCallback((pts: { x: number; y: number; size?: string; color?: string; layer?: 'outline' | 'fill' }[]): number | null => {
+    if (!pts.length) { setStatus('No stones — regions may be too small at this stone size'); return null }
     const offsetY = previewBaseY ?? (stones.length ? bbox.maxY + 10 : 10)
     const el = nextEl()
     const colors: string[] = []
@@ -1670,11 +1683,11 @@ export default function App() {
       [...byColor.entries()].map(([c, n]) => `${n} ${c}`).join(', ') +
       ' · counts are in Production',
     )
-    return true
+    return el
   }, [previewBaseY, stones.length, bbox.maxY, nextEl, previewOffX, curSize, fillSize, activeLayerId, mutate, ensureColorLayers])
 
-  const generateImage = useCallback(async () => {
-    if (!imageFile) { setStatus('Choose an image first'); return }
+  const generateImage = useCallback(async (): Promise<number | null> => {
+    if (!imageFile) { setStatus('Choose an image first'); return null }
     setStatus('Tracing image…')
     try {
       // COLOR-AWARE TRACE. A multi-colour logo flattened through one
@@ -1691,7 +1704,8 @@ export default function App() {
           const sepPx = imgWidth <= 150 ? 6 : imgWidth <= 300 ? 4 : 3
           const sep = await imageToColorLayers(imageFile, imgWidth, mcColors, sepPx)
           if (sep.layers.length >= 2 && sep.layers[1].share >= 0.08) {
-            if (commitColorPts(multiColorPts(sep.layers))) return
+            const mcEl = commitColorPts(multiColorPts(sep.layers))
+            if (mcEl != null) return mcEl
           }
         } catch { /* photo-ish or zero-region art — fall through to the single-colour trace */ }
       }
@@ -1701,7 +1715,7 @@ export default function App() {
       const raster = await imageToRaster(imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, 6, minFeat, closeMm, imgTextMasked && imgOcr ? imgOcr.rects : undefined)
       if (raster.contours.length > 250) {
         setStatus(`This traces to ${raster.contours.length} separate regions — it reads as a photo, not line art. Use Multi-color trace, or move Threshold until the subject is one solid shape.`)
-        return
+        return null
       }
       const hole = sizes[curSize]?.holeMm ?? 3
       const hardGap = hardGapOf(gap)
@@ -1772,14 +1786,16 @@ export default function App() {
           ? `${replacing ? 'Regenerated' : 'Added'} ${pts.length} stones from image`
           : 'No stones — the artwork read as background. Try the Invert box or move the Threshold slider.',
       )
+      return pts.length ? el : null
     } catch (e) {
       setStatus(`Image failed: ${e instanceof Error ? e.message : e}`)
+      return null
     }
   }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, imgDetail, imgTextMasked, imgOcr, imgMode, sizes, curSize, activeLayerId, gap, stones, bbox.maxY, previewBaseY, pushUndo, uniformRhythm, outlineDesign, outlineStyle, fillStyle, fillSize, fillColor, previewOffX, nextEl, mcColors, multiColorPts, commitColorPts])
 
   // Live regeneration: while the last image commit is untouched, any
   // generation-setting change re-runs it in place (debounced like a preview).
-  const generateImageRef = useRef<() => Promise<void>>(async () => {})
+  const generateImageRef = useRef<() => Promise<unknown>>(async () => null)
   useEffect(() => {
     generateImageRef.current = generateImage
   })
@@ -1824,9 +1840,11 @@ export default function App() {
     }, 350)
     return () => window.clearTimeout(t)
   }, [mcLayers, multiColorPts, pinPreviewBase])
-  const commitMultiColor = useCallback(() => {
-    if (!mcLayers) return
-    if (commitColorPts(multiColorPts(mcLayers))) setMcLayers(null)
+  const commitMultiColor = useCallback((): number | null => {
+    if (!mcLayers) return null
+    const el = commitColorPts(multiColorPts(mcLayers))
+    if (el != null) setMcLayers(null)
+    return el
   }, [mcLayers, multiColorPts, commitColorPts])
 
   // ---------- canvas interactions ----------
@@ -3442,6 +3460,7 @@ export default function App() {
     if (longPressRef.current) { window.clearTimeout(longPressRef.current.timer); longPressRef.current = null }
   }, [])
   const cancelCanvasGesture = useCallback(() => {
+    previewDragRef.current = null
     drag.current = null
     vecDrag.current = null
     vecResize.current = null
@@ -3573,6 +3592,38 @@ export default function App() {
         setSelVecs(bestV != null ? new Set([bestV]) : new Set())
         return
       }
+      // PREVIEWS COME FIRST (Illustrator's text box). A preview is the design
+      // still being typed or traced — it follows the Text / Image panels and
+      // is not an object yet. It sits on top of everything, so:
+      //   press on it and drag  -> moves it into place
+      //   tap it                -> commits it and hands it over selected
+      //   press anywhere else   -> "clicking off": commits it where it sits
+      // Clicking off spends that one click. The next click selects, drags or
+      // marquees as usual. That is deliberate: a drag started in the same
+      // press would rebuild the board from a snapshot taken BEFORE the commit
+      // and wipe the object that was just added.
+      if (tool === 'select') {
+        if (committingRef.current) return
+        const pvPts: { x: number; y: number }[] | null =
+          (previewLive && previewStones?.length ? previewStones : null)
+          ?? imagePreview
+          ?? (previewLive && textPreview ? textPreview.contours.flat() : null)
+        if (pvPts?.length) {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+          for (const q of pvPts) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y) }
+          const px = p.x - previewOffX, py = p.y - previewOffsetY
+          if (px >= minX - 3 && px <= maxX + 3 && py >= minY - 3 && py <= maxY + 3) {
+            if (previewBaseY == null) setPreviewBaseY(previewOffsetY) // pin: drag is absolute
+            previewDragRef.current = { x: p.x, y: p.y, cx: e.clientX, cy: e.clientY, moved: false }
+            if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
+            return
+          }
+        }
+        if (previewOnBoard) {
+          void commitPreviewsRef.current('deselect')
+          return
+        }
+      }
       // Add mode gets NO hit slop: dense fills sit closer together than any
       // slop, so with slop every click in a gap "hit" a neighbour and erased
       // it — adding a hole between stones was impossible.
@@ -3688,24 +3739,6 @@ export default function App() {
           if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
           return
         }
-        // a live preview under the cursor drags to reposition before Add —
-        // it isn't a selectable object yet (it regenerates on every settings
-        // change), but WHERE it lands is the user's call
-        const pvPts: { x: number; y: number }[] | null =
-          (previewLive && previewStones?.length ? previewStones : null)
-          ?? imagePreview
-          ?? (previewLive && textPreview ? textPreview.contours.flat() : null)
-        if (pvPts?.length) {
-          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-          for (const q of pvPts) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y) }
-          const px = p.x - previewOffX, py = p.y - previewOffsetY
-          if (px >= minX - 3 && px <= maxX + 3 && py >= minY - 3 && py <= maxY + 3) {
-            if (previewBaseY == null) setPreviewBaseY(previewOffsetY) // pin: drag is absolute
-            previewDragRef.current = { x: p.x, y: p.y }
-            if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
-            return
-          }
-        }
         // Not on a stone or a cut line, but inside an object's footprint —
         // the hollow of an O, the gap between the rows of a fill. Treat it as
         // a click on that object: marquee-dragging from empty board still
@@ -3765,7 +3798,7 @@ export default function App() {
       drag.current = { startX: p.x, startY: p.y, moved: false, orig: stones, vecIds: keepVecs ? [...selVecs] : [], vecs0: vectors.map((v) => ({ ...v })) }
       if (svgRef.current) svgRef.current.style.cursor = 'grabbing'
     },
-    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, activeLayer, layerOpen, addSize, addField, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, slopPx, touchNavigates, noteInputKind])
+    [toMm, stones, vectors, selVecs, tool, curSize, activeLayerId, activeLayer, layerOpen, addSize, addField, mutate, pickStone, stonesOfEl, pickElementArea, zoom, hitHandle, hitVecHandle, hitRotateHandle, vecSelBox, selectedEl, selBox, pushUndo, nodeVec, finishPen, penMode, previewLive, previewStones, imagePreview, textPreview, previewOffX, previewOffsetY, previewBaseY, previewOnBoard, slopPx, touchNavigates, noteInputKind])
   const vecDrag = useRef<{ ids: number[]; startX: number; startY: number; moved: boolean; orig: VecItem[]; stoneIds: Set<number>; stones0: Stone[] } | null>(null)
 
 
@@ -3781,10 +3814,12 @@ export default function App() {
       if (strokeRef.current) { strokePush(toMm(e), { shift: e.shiftKey, smooth: e.altKey }); return }
       const pd = previewDragRef.current
       if (pd) {
+        // still inside the tap radius: no move, so a tap can't nudge it
+        if (!pd.moved && Math.hypot(e.clientX - pd.cx, e.clientY - pd.cy) < dragThreshold[inputKind.current]) return
         const p = toMm(e)
         setPreviewOffX((v) => v + (p.x - pd.x))
         setPreviewBaseY((v) => (v ?? 10) + (p.y - pd.y))
-        previewDragRef.current = { x: p.x, y: p.y }
+        previewDragRef.current = { ...pd, x: p.x, y: p.y, moved: true }
         return
       }
       const penD = penDragRef.current
@@ -4023,7 +4058,10 @@ export default function App() {
     // Lifting the stylus commits the stroke. Before the teardown below, so
     // finishStroke still sees it.
     if (strokeRef.current) { finishStroke(); return }
+    const pv = previewDragRef.current
     previewDragRef.current = null
+    // a tap on a preview (pressed, never dragged) makes it an object, selected
+    if (pv && !pv.moved) void commitPreviewsRef.current('select')
     penDragRef.current = null
     const nd = nodeDrag.current
     nodeDrag.current = null
@@ -4212,6 +4250,9 @@ export default function App() {
           return
         }
       }
+      // No board-level Esc for previews: Esc is how the font picker and
+      // menus close, and it committed the font sample under them. Enter / Esc
+      // in the Text box itself finishes a text preview.
       if ((e.key === 'Delete' || e.key === 'Backspace') && tool === 'node' && nodeSel.size && nodeVec?.bez) {
         // remove the selected anchors, not the whole object — the node tool's
         // Delete must win over the object-level delete below
@@ -4235,7 +4276,7 @@ export default function App() {
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selVecs.size) {
         mutateVectors((prev) => prev.filter((v) => !selVecs.has(v.id)))
         setSelVecs(new Set())
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && pending > 0) {
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && previewOnBoard) {
         // nothing selected but previews pending: Delete means "get rid of
         // what I'm looking at"
         discardPreviews()
@@ -4337,7 +4378,7 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', restoreTool)
     }
-  }, [selection, stones, vectors, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, pending, discardPreviews, slopPx])
+  }, [selection, stones, vectors, layerOpen, mutate, zoomAbout, fitSheet, fitDesign, selVecs, mutateVectors, tool, nodeSel, nodeVec, undo, redo, finishPen, switchTool, previewOnBoard, discardPreviews, slopPx])
 
   // ---------- material presets ----------
   const preset = presets[presetIdx] ?? presets[0]
@@ -5290,17 +5331,18 @@ export default function App() {
   // Text as cut lines: the same font outlines the stone preview is drawn
   // from, placed exactly where the preview shows, cut as a vinyl-style
   // outline instead of holes.
-  const textAsCutLines = useCallback(() => {
-    if (!textPreview || !textPreview.contours.length) { setStatus('Type some text and pick a font first'); return }
+  const textAsCutLines = useCallback((): number | null => {
+    if (!textPreview || !textPreview.contours.length) { setStatus('Type some text and pick a font first'); return null }
     lastTextRef.current = null // new task — stop morphing the last text commit
     // script fonts overlap letter to letter; unite them so the blade does
     // not cut across the joins (holes in letters are kept)
     const united = booleanPaths('union', [textPreview.contours])
     const r = addVector(united.length ? united : textPreview.contours, text.trim() || 'text', { x: previewOffX, y: previewOffsetY })
-    if (!r) return
+    if (!r) return null
     setPreviewBaseY(null); setPreviewOffX(10)
     setPreviewLive(false)
     setStatus(`Added "${text.trim()}" as ${r.lines} cut line${r.lines === 1 ? '' : 's'} · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm`)
+    return r.id
   }, [textPreview, text, previewOffsetY, previewOffX, addVector])
   // One Add button, driven by the Output choice up top.
   // ---------- team names ----------
@@ -5409,6 +5451,53 @@ export default function App() {
     if (wantStones) generateText()
     if (wantLines) textAsCutLines()
   }, [textOutput, wantStones, wantLines, generateText, textAsCutLines])
+  // ---------- previews become objects ----------
+  // One way in for every preview on the board: text (stones, cut lines or
+  // both), an image trace and a multi-colour trace. Used by the Add button,
+  // clicking off a preview, tapping it, and Enter / Esc in the Text box.
+  // `after` decides the selection: 'select' hands the new object over
+  // selected (tap, Enter, Esc — Illustrator's Esc out of a text box),
+  // 'deselect' leaves nothing selected (a click elsewhere means "done with
+  // that"), 'keep' leaves whatever the commit itself chose (Add button).
+  // Text is NOT auto-selected on click-off on purpose: a selected text
+  // design is what the Text panel edits, so the next words typed would
+  // rewrite it instead of starting a new one.
+  const [selectAfter, setSelectAfter] = useState<{ els: number[]; vecs: number[] } | null>(null)
+  const commitPreviews = useCallback(async (after: 'select' | 'deselect' | 'keep'): Promise<boolean> => {
+    if (!previewOnBoard || committingRef.current) return false
+    committingRef.current = true
+    try {
+      const els: number[] = []
+      const vecs: number[] = []
+      if (textPending) {
+        if (wantStones) { const el = generateText(); if (el != null) els.push(el) }
+        if (wantLines) { const id = textAsCutLines(); if (id != null) vecs.push(id) }
+      }
+      if (pendingImage > 0) {
+        // the multi-colour preview commits ITS regions (some may have been
+        // dropped by hand); a fresh trace would bring them back
+        const el = mcLayers ? commitMultiColor() : await generateImage()
+        if (el != null) els.push(el)
+      }
+      if (after === 'select') setSelectAfter({ els, vecs })
+      else if (after === 'deselect') { setSelection(new Set()); setSelVecs(new Set()) }
+      return els.length + vecs.length > 0
+    } finally {
+      committingRef.current = false
+    }
+  }, [previewOnBoard, textPending, wantStones, wantLines, generateText, textAsCutLines, pendingImage, mcLayers, commitMultiColor, generateImage])
+  useEffect(() => { commitPreviewsRef.current = commitPreviews })
+  // Selection is by stone INDEX, so the new object is picked once its stones
+  // are actually on the board (an image trace lands a frame or more later).
+  useEffect(() => {
+    if (!selectAfter) return
+    const want = new Set(selectAfter.els)
+    const idx = new Set<number>()
+    stones.forEach((st, i) => { if (st.el != null && want.has(st.el)) idx.add(i) })
+    setSelection(idx)
+    setSelVecs(new Set(selectAfter.vecs))
+    setSelectAfter(null)
+  }, [selectAfter, stones])
   const addTextLabel = textOutput === 'lines'
     ? 'Add cut lines'
     : textOutput === 'both'
@@ -6904,7 +6993,7 @@ export default function App() {
                     <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
                   </label>
                 )}
-                <button className="primary urgent" onClick={() => { if (pendingText) addTextOutput(); if (pendingImage) void generateImage() }}>
+                <button className="primary urgent" onClick={() => { void commitPreviews('keep') }}>
                   Add {pending} stone{pending === 1 ? '' : 's'}
                 </button>
                 <button style={{ width: 'auto', flex: 'none' }} onClick={discardPreviews}>Discard</button>
@@ -7061,7 +7150,18 @@ export default function App() {
           {textOutput === null && (
             <div className="sizeinfo">Pick what this text becomes. Rhinestones previews the stone holes; Cut lines cuts the letter outlines themselves (vinyl lettering, a stencil); Both does both, aligned.</div>
           )}
-          <label>Text<input value={text} onChange={(e) => setText(e.target.value)} /></label>
+          <label>Text<input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter / Esc = done typing: the text becomes an object, selected
+              if ((e.key === 'Enter' || e.key === 'Escape') && textPending) {
+                e.preventDefault()
+                e.currentTarget.blur()
+                void commitPreviews('select')
+              }
+            }}
+          /></label>
           <div className="fontpicker" ref={pickerRef}>
             <label>Font</label>
             <button className="fontbtn" onClick={() => setFontOpen((o) => {
