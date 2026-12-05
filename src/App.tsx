@@ -815,11 +815,18 @@ export default function App() {
   const [refOpacity, setRefOpacity] = useState(50)
   const [refAspect, setRefAspect] = useState(1) // natural height / width
   const [refPos, setRefPos] = useState<{ x: number; y: number } | null>(null) // mm; null centres it
+  // Which cut-line objects came out of the CURRENT reference image, and
+  // where the image's frame sat relative to their bounding box at the
+  // moment they were traced (as fractions of the frame). Resizing or moving
+  // a trace then takes the backdrop with it: without this, "trace it, then
+  // size it" left the original stranded at its import size and there was
+  // nothing left to keep tracing over.
+  const [refTrace, setRefTrace] = useState<{ ids: number[]; u0: number; v0: number; uw: number; vh: number } | null>(null)
   useEffect(() => {
     setImageMaskUrl(null); setImageStoneUrl(null)
     if (!imageFile) { setImageSourceUrl(null); return }
     const url = URL.createObjectURL(imageFile); setImageSourceUrl(url)
-    setRefOn(true); setRefPos(null); setTraceArmed(false)
+    setRefOn(true); setRefPos(null); setTraceArmed(false); setRefTrace(null)
     // aspect off the file itself, not off the traced raster: the backdrop has
     // to be right before any threshold has been chosen
     const probe = new Image()
@@ -1113,6 +1120,60 @@ export default function App() {
     const h = imgWidth * refAspect
     return { w, h, x: refPos?.x ?? Math.max(0, (boardWmm - w) / 2), y: refPos?.y ?? Math.max(0, (boardHmm - h) / 2) }
   }, [imgWidth, refAspect, refPos, boardWmm, boardHmm])
+  // The backdrop and the cut lines traced from it are the same artwork at
+  // two different stages, so they move and scale as one. This half runs
+  // after a trace is dragged or resized on the board: re-derive the image
+  // frame from where the trace now sits and park the backdrop back on it.
+  const syncRefToTrace = useCallback((vecs: VecItem[]) => {
+    if (!refTrace || !refTrace.ids.length || !(refTrace.uw > 0) || !(refTrace.vh > 0)) return
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const v of vecs) {
+      if (!refTrace.ids.includes(v.id)) continue
+      const b = vecBox(v)
+      minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY)
+      maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY)
+    }
+    // every traced object is gone (deleted, or united into something new) —
+    // the backdrop is on its own again
+    if (!isFinite(minX)) { setRefTrace(null); return }
+    const w = Math.round(Math.max(20, Math.min(600, (maxX - minX) / refTrace.uw)))
+    // height follows the width, exactly as refBox derives it, so a
+    // one-axis stretch of the cut moves the backdrop without distorting it
+    const x = minX - refTrace.u0 * w
+    const y = minY - refTrace.v0 * w * refAspect
+    setImgWidth(w)
+    setRefPos((prev) => (prev && Math.abs(prev.x - x) < 0.05 && Math.abs(prev.y - y) < 0.05 ? prev : { x, y }))
+  }, [refTrace, refAspect])
+  // The other half: Width / From left / From top drive the backdrop, so a
+  // linked trace has to come along or the next board gesture would snap the
+  // backdrop straight back off the number just typed.
+  const moveRefTrace = useCallback((k: number, dx: number, dy: number, ox: number, oy: number) => {
+    if (!refTrace || !refTrace.ids.length) return
+    if (k === 1 && !dx && !dy) return
+    const ids = new Set(refTrace.ids)
+    mutateVectors((prev) => prev.map((v) => (ids.has(v.id)
+      ? { ...v, s: v.s * k, x: ox + (v.x - ox) * k + dx, y: oy + (v.y - oy) * k + dy }
+      : v)))
+  }, [refTrace, mutateVectors])
+  // Remember a fresh trace as the backdrop's partner. The bounds come in as
+  // IMAGE-FRAME mm (0,0 = the image's top-left corner), which is what the
+  // tracer works in; they are stored as fractions of the frame so the link
+  // survives any later scale.
+  const linkRefTrace = useCallback((ids: number[], minX: number, minY: number, maxX: number, maxY: number) => {
+    if (!refOn || !ids.length || !isFinite(minX) || !(refBox.w > 0) || !(refBox.h > 0)) { setRefTrace(null); return }
+    const uw = (maxX - minX) / refBox.w, vh = (maxY - minY) / refBox.h
+    if (!(uw > 0) || !(vh > 0)) { setRefTrace(null); return }
+    setRefTrace({ ids, u0: minX / refBox.w, v0: minY / refBox.h, uw, vh })
+  }, [refOn, refBox])
+  const setRefWidth = useCallback((w: number) => {
+    if (!(w > 0) || !(refBox.w > 0)) return
+    moveRefTrace(w / refBox.w, 0, 0, refBox.x, refBox.y)
+    setImgWidth(w)
+  }, [moveRefTrace, refBox])
+  const setRefOrigin = useCallback((x: number, y: number) => {
+    moveRefTrace(1, x - refBox.x, y - refBox.y, 0, 0)
+    setRefPos({ x, y })
+  }, [moveRefTrace, refBox])
   // A fresh import parks the stone preview ON the reference image: a trace
   // that lands in the corner while the artwork sits mid-board reads as the
   // wrong thing having been traced. Dragging the preview still wins after.
@@ -3412,21 +3473,35 @@ export default function App() {
       return
     }
     const paths = picked.flatMap(vecPaths)
-    const closedPaths = paths.filter(isClosed)
-    if (!closedPaths.length) { setStatus('Outline / fill needs a closed shape — these lines are open. Use “Bead stones along the line” instead, or close the path with the Node tool.'); return }
+    // EVERY object on the board stones the same way. An open path is run
+    // back to its own start so it encloses a region, exactly as a drawing
+    // program fills an unclosed path — refusing the whole selection
+    // instead meant outline/fill worked on a traced logo and not on
+    // anything drawn by hand, pulled off a trace by Ungroup, or left open
+    // by a node edit. Holes and counters still read as holes: the fill
+    // rule in rasterizeContours decides that from nesting, not from which
+    // object a contour arrived in.
+    let reopened = 0
+    const closedPaths: Pt[][] = []
+    for (const p of paths) {
+      if (p.length < 3) continue // a dot or a single segment encloses nothing
+      if (isClosed(p)) { closedPaths.push(p); continue }
+      reopened++
+      closedPaths.push([...p, { x: p[0].x, y: p[0].y }])
+    }
+    if (!closedPaths.length) { setStatus('Nothing to stone — the selected objects have no shape to them. Draw or trace something first.'); return }
     let minX = Infinity, minY = Infinity
     for (const c of closedPaths) for (const q of c) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y) }
     const contours = closedPaths.map((c) => c.map((q) => ({ x: q.x - minX, y: q.y - minY })))
     const pts = contoursToStones(contours, mode)
-    if (!pts.length) { setStatus('Shape is too small to hold stones at this size — enlarge it or pick a smaller stone'); return }
+    if (!pts.length) { setStatus(`Nothing fit at ${mode === 'fill' ? sizes[activeLayer.fillSize] ? activeLayer.fillSize : 'this size' : activeLayer.size} — enlarge the shape, pick a smaller stone, or tighten the spacing`); return }
     pushUndo(stonesRef.current)
     const first = stones.length
     addGenerated(pts.map((p) => ({ ...p, x: p.x + minX - previewOffX })), minY, { contours, mode, wholeWord: true })
     setSelection(new Set(pts.map((_, i) => first + i)))
     setSelVecs(new Set())
-    const skipped = paths.length - closedPaths.length
-    setStatus(`Added ${pts.length} stones from ${closedPaths.length} shape${closedPaths.length === 1 ? '' : 's'} (${mode === 'both' ? 'outline + fill' : mode})${skipped ? ` — ${skipped} open line${skipped === 1 ? '' : 's'} skipped` : ''}. The cut line stays; Remove it in Vector cut if the template should be holes only`)
-  }, [vectors, selVecs, stonesAlongPath, curSize, activeLayerId, pushUndo, nextEl, contoursToStones, stones.length, addGenerated, previewOffX])
+    setStatus(`Added ${pts.length} stones from ${closedPaths.length} shape${closedPaths.length === 1 ? '' : 's'} (${mode === 'both' ? 'outline + fill' : mode})${reopened ? ` — ${reopened} open line${reopened === 1 ? '' : 's'} closed to make a shape` : ''}. The cut line stays; Remove it in Vector cut if the template should be holes only`)
+  }, [vectors, selVecs, stonesAlongPath, curSize, activeLayer, sizes, activeLayerId, pushUndo, nextEl, contoursToStones, stones.length, addGenerated, previewOffX])
 
   // ---------- long press = right-click, for tablets ----------
   // Select tool ONLY: in draw/pen/node a held stylus is the start of a
@@ -4068,7 +4143,9 @@ export default function App() {
       }
     }
     setMarquee(null)
-  }, [stones, vectors, regenElement, layerOpen, finishStroke])
+    // a trace that was just dragged or resized takes its backdrop with it
+    syncRefToTrace(vectors)
+  }, [stones, vectors, regenElement, layerOpen, finishStroke, syncRefToTrace])
 
   /**
    * Abandon whatever drag is in flight WITHOUT committing it.
@@ -5277,7 +5354,12 @@ export default function App() {
       base = bez.map(flattenPath)
     }
     const w = maxX - minX, h = maxY - minY
-    const sc = Math.min(1, (boardWmm - 20) / w, (boardHmm - 20) / h)
+    // Shrink-to-fit is for objects dropped in with no home of their own. A
+    // caller that passes `at` has already decided where and how big — a
+    // trace lands ON its reference image at the size it was traced at — and
+    // silently scaling that down slides it off the artwork it must register
+    // with.
+    const sc = at ? 1 : Math.min(1, (boardWmm - 20) / w, (boardHmm - 20) / h)
     const id = vecSeq.current++
     const below = stones.length || vectors.length ? bbox.maxY + 10 : 10
     const y = at ? at.y : Math.max(10, Math.min(below, boardHmm - h * sc - 10))
@@ -5605,16 +5687,25 @@ export default function App() {
           // every traced colour gets its own LAYER, same as the stone trace
           const layFor = ensureColorLayers(sep.layers.map((L) => L.color))
           let made = 0, lines = 0
+          const ids: number[] = []
+          // union of every colour layer, in the image frame: this is what
+          // the backdrop stays registered to once the trace is moved
+          let aMinX = Infinity, aMinY = Infinity, aMaxX = -Infinity, aMaxY = -Infinity
           for (const L of sep.layers) {
             const smooth = smoothCutContours(L.contours, 0.8, sepPx)
             if (!smooth.length) continue
             let mnX = Infinity, mnY = Infinity
-            for (const pl of smooth) for (const q of pl) { mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y) }
+            for (const pl of smooth) for (const q of pl) {
+              mnX = Math.min(mnX, q.x); mnY = Math.min(mnY, q.y)
+              aMinX = Math.min(aMinX, q.x); aMinY = Math.min(aMinY, q.y)
+              aMaxX = Math.max(aMaxX, q.x); aMaxY = Math.max(aMaxY, q.y)
+            }
             const r = addVector(smooth, `${name} ${L.color}`, refOn ? { x: refBox.x + mnX, y: refBox.y + mnY } : undefined, L.color, layFor.get(L.color), true)
-            if (r) { made++; lines += r.lines }
+            if (r) { made++; lines += r.lines; ids.push(r.id) }
           }
           // anything already added must not be doubled by the fallback trace
           if (made >= 1) {
+            linkRefTrace(ids, aMinX, aMinY, aMaxX, aMaxY)
             setStatus(
               made >= 2
                 ? `Traced ${made} color regions into ${lines} cut lines — each color is its own object`
@@ -5631,15 +5722,19 @@ export default function App() {
       // sits inset from the image's top-left (transparent margins) — add
       // that inset back or the cut lands up-left of the reference by
       // exactly the margin.
-      let tMinX = Infinity, tMinY = Infinity
-      for (const pl of traced) for (const q of pl) { tMinX = Math.min(tMinX, q.x); tMinY = Math.min(tMinY, q.y) }
+      let tMinX = Infinity, tMinY = Infinity, tMaxX = -Infinity, tMaxY = -Infinity
+      for (const pl of traced) for (const q of pl) {
+        tMinX = Math.min(tMinX, q.x); tMinY = Math.min(tMinY, q.y)
+        tMaxX = Math.max(tMaxX, q.x); tMaxY = Math.max(tMaxY, q.y)
+      }
       const r = addVector(traced, imageFile.name.replace(/\.\w+$/, ''), refOn && isFinite(tMinX) ? { x: refBox.x + tMinX, y: refBox.y + tMinY } : undefined, undefined, undefined, true)
       if (!r) return
+      linkRefTrace([r.id], tMinX, tMinY, tMaxX, tMaxY)
       setStatus(`Traced ${r.lines} cut line${r.lines === 1 ? '' : 's'} · ${r.w.toFixed(0)} × ${r.h.toFixed(0)} mm — the Nodes tool cleans up any rough spots`)
     } catch (e) {
       setStatus(`Trace failed: ${e instanceof Error ? e.message : e}`)
     }
-  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox, mcColors, ensureColorLayers])
+  }, [imageFile, imgWidth, imgThreshold, imgInvert, imgAlphaKey, imgLinework, addVector, refOn, refBox, mcColors, ensureColorLayers, linkRefTrace])
 
   const shapeAsCutLines = useCallback(() => {
     const { contours } = shapeToContours(shapeKind, shapeW, shapeH)
@@ -5689,12 +5784,14 @@ export default function App() {
     inp.click()
   }, [boardWmm, boardHmm, stones.length, vectors.length, bbox.maxY, mutateVectors])
   const resizeVector = useCallback((id: number, widthMm: number | null, heightMm: number | null) => {
-    mutateVectors((prev) => prev.map((v) => {
+    const apply = (v: VecItem) => {
       if (v.id !== id) return v
       const s = widthMm != null ? widthMm / v.baseW : heightMm != null ? heightMm / v.baseH : v.s
       return isFinite(s) && s > 0 ? { ...v, s } : v
-    }))
-  }, [mutateVectors])
+    }
+    mutateVectors((prev) => prev.map(apply))
+    syncRefToTrace(vectors.map(apply))
+  }, [mutateVectors, vectors, syncRefToTrace])
   ;(window as unknown as { __scParseSvg?: unknown }).__scParseSvg = parseSvgToPaths
   ;(window as unknown as { __scColorLayers?: unknown }).__scColorLayers = imageToColorLayers
 
@@ -6901,7 +6998,7 @@ export default function App() {
               <div className="toolrow" style={{ alignItems: 'end', gap: 6, marginTop: 4 }}>
                 {pendingImage > 0 && (
                   <label style={{ flex: 'none', width: 96 }}>Width (mm)
-                    <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
+                    <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setRefWidth(+e.target.value)} />
                   </label>
                 )}
                 <button className="primary urgent" onClick={() => { if (pendingText) addTextOutput(); if (pendingImage) void generateImage() }}>
@@ -7632,7 +7729,7 @@ export default function App() {
           {imageFile && (
             <div className="toolrow" style={{ alignItems: 'end', gap: 6, marginTop: 8 }}>
               <label style={{ flex: 'none', width: 110 }}>Width (mm)
-                <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
+                <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setRefWidth(+e.target.value)} />
               </label>
               <button className={pendingImage ? 'primary urgent' : ''} onClick={() => { setTraceArmed(true); void generateImage() }}>
                 {pendingImage ? `Add ${pendingImage} stones` : 'Trace to stones'}
@@ -7736,7 +7833,7 @@ export default function App() {
                   </label>
                   <div className="grid2">
                     <label>Width on the board (mm)
-                      <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setImgWidth(+e.target.value)} />
+                      <input type="number" min={20} max={600} value={imgWidth} onChange={(e) => setRefWidth(+e.target.value)} />
                     </label>
                     <label>Height (mm)
                       <input type="number" value={Math.round(refBox.h)} readOnly disabled title="Follows the width — the artwork keeps its proportions" />
@@ -7745,16 +7842,22 @@ export default function App() {
                   <div className="grid2" key={`ref-${refPos ? 'set' : 'mid'}`}>
                     <label>From left (mm)
                       <input type="number" step={1} defaultValue={Math.round(refBox.x)}
-                        onChange={(e) => setRefPos({ x: +e.target.value || 0, y: refBox.y })} />
+                        onChange={(e) => setRefOrigin(+e.target.value || 0, refBox.y)} />
                     </label>
                     <label>From top (mm)
                       <input type="number" step={1} defaultValue={Math.round(refBox.y)}
-                        onChange={(e) => setRefPos({ x: refBox.x, y: +e.target.value || 0 })} />
+                        onChange={(e) => setRefOrigin(refBox.x, +e.target.value || 0)} />
                     </label>
                   </div>
                   <div className="toolrow">
-                    <button onClick={() => setRefPos(null)}>Center on the board</button>
-                    <button onClick={() => { setImageFile(null); setRefPos(null) }}>Remove image</button>
+                    <button onClick={() => {
+                      // with a trace linked, centring has to carry it along,
+                      // so this lands a concrete position rather than the
+                      // "null means centred" shorthand
+                      if (refTrace) setRefOrigin(Math.max(0, (boardWmm - refBox.w) / 2), Math.max(0, (boardHmm - refBox.h) / 2))
+                      else setRefPos(null)
+                    }}>Center on the board</button>
+                    <button onClick={() => { setImageFile(null); setRefPos(null); setRefTrace(null) }}>Remove image</button>
                   </div>
                 </>
               )}
@@ -7980,7 +8083,7 @@ export default function App() {
                 <button disabled={!selVecs.size} onClick={() => stoneSelectedVectors('both')}>Outline + fill</button>
                 <button disabled={!selVecs.size} onClick={() => stoneSelectedVectors('fill')}>Fill only</button>
               </div>
-              <p className="hint">Bead threads one stone per pitch along any line, open or closed. Outline and fill treat closed shapes like text — the Fill panel's style applies — and give you a resizable design.</p>
+              <p className="hint">Bead threads one stone per pitch along any line, open or closed. Outline and fill treat any object like text — the Fill panel's style applies — and give you a resizable design; an open path is run back to its start so it encloses a region.</p>
             </>
           )}
         </Section>
